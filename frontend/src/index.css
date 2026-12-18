@@ -128,6 +128,11 @@ label { display: grid; gap: .3rem; font-size: .8rem; color: var(--muted); text-t
 .hub-empty .hub-box { fill: #33415f; }
 .hub-empty .node-num { fill: var(--muted); }
 .shelter-dot { fill: var(--u); stroke: #0c1326; stroke-width: 3; }
+.shelter-covered .shelter-dot { fill: var(--ok); }
+.lg-covered { background: var(--ok); }
+.leader line { stroke: #8d99b866; stroke-width: 1.5; stroke-dasharray: 2 3; }
+.leader circle { fill: #8d99b8; }
+.node-name { fill: var(--muted); font: 500 13px var(--font-body); }
 .pulse { fill: none; stroke: var(--u); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: pulse 1.8s ease-out infinite; }
 @keyframes pulse { from { transform: scale(.85); opacity: .9; } to { transform: scale(1.9); opacity: 0; } }
 .legend { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; padding: .7rem 1rem; border-top: 1px solid var(--line); font-size: .8rem; color: var(--muted); }
@@ -152,6 +157,7 @@ label { display: grid; gap: .3rem; font-size: .8rem; color: var(--muted); text-t
 .claim-actions { display: flex; align-items: center; gap: .9rem; margin-top: .9rem; flex-wrap: wrap; }
 .why-disabled { margin: 0; color: var(--leased); font-size: .88rem; }
 .why-disabled::before { content: '⚠ '; }
+.suggested { margin: 0; color: var(--muted); font-size: .85rem; }
 .refusal { margin-top: 1rem; border: 1px solid #ff546855; background: #ff546812; border-radius: 8px; padding: .75rem .9rem; }
 .refusal p { margin: 0 0 .5rem; }
 .refusal b { color: var(--danger); font-family: var(--font-mono); }
@@ -234,6 +240,7 @@ label { display: grid; gap: .3rem; font-size: .8rem; color: var(--muted); text-t
 .lab-table td { padding: .45rem .4rem; border-top: 1px solid var(--line); }
 .lab-table tr.won td { color: var(--ok); }
 .lab-table tr.lost td { color: #ff8a97; }
+.lab-note { margin: .6rem 0 0; font-size: .82rem; color: var(--muted); }
 .lab-result { margin-top: 1rem; display: grid; gap: .35rem; }
 .lab-result p { margin: 0; font-size: .9rem; }
 .chain { font-size: 1.15rem !important; }
@@ -275,8 +282,9 @@ label { display: grid; gap: .3rem; font-size: .8rem; color: var(--muted); text-t
   .legend { font-size: .72rem; gap: .3rem .8rem; }
   .lg-note { margin-left: 0; }
   /* SVG text scales with the 1000-unit viewBox: enlarge it and keep only the ids. */
-  .node-label { font-size: 34px; stroke-width: 8px; }
-  .node-name, .node-sub { display: none; }
+  .node-label { stroke-width: 8px; }
+  .node-name { display: none; }
+  .node-label { font-size: 28px; }
   .node-num { font-size: 22px; }
   .run-qty { font-size: 26px; }
   .map-context { font-size: 24px; }

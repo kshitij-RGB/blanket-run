@@ -45,3 +45,14 @@ export const fmtAgo = (epoch, nowS) => {
   const s = Math.max(0, Math.round(nowS - epoch))
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`
 }
+
+const rank = (s) => URGENCY_ORDER.indexOf(s.urgency)
+
+/** Suggested run: most urgent shelter still in need, served from the nearest hub that has stock. */
+export function suggestRun(board, chosenShelterId) {
+  const shelter = board.shelters.find((s) => s.shelter_id === chosenShelterId) ||
+    [...board.shelters].filter((s) => s.open_need > 0).sort((a, b) => rank(a) - rank(b) || b.open_need - a.open_need)[0]
+  if (!shelter) return {}
+  const hub = board.hubs.filter((h) => h.available_qty > 0).sort((a, b) => haversineKm(a, shelter) - haversineKm(b, shelter))[0]
+  return { shelterId: shelter.shelter_id, hubId: hub?.hub_id }
+}

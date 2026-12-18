@@ -62,8 +62,10 @@ check('coordinator two-step reset', true)
 // ---- volunteer claim flow
 const ravi = await session('ravi')
 const claimBtn = ravi.locator('form.claim button.btn-primary')
-check('claim disabled until hub chosen', await claimBtn.isDisabled())
-check('disabled reason shown', (await ravi.locator('form.claim .why-disabled').textContent()).includes('Choose a hub'))
+const sel = ravi.locator('form.claim select')
+check('suggested run: CRITICAL S-1 from nearest stocked hub H-3, qty 10',
+  (await sel.nth(1).inputValue()) === 'S-1' && (await sel.nth(0).inputValue()) === 'H-3' &&
+  (await ravi.getByLabel('Quantity').inputValue()) === '10' && !(await claimBtn.isDisabled()))
 const hubOptions = await ravi.locator('form.claim select').first().locator('option').allTextContents()
 check('hub dropdown shows "H-3 · 25 on shelf"', hubOptions.includes('H-3 · 25 on shelf'), hubOptions.join(' | '))
 await shot(ravi, '02-volunteer-empty')
@@ -71,6 +73,9 @@ await shot(ravi, '02-volunteer-empty')
 await ravi.locator('form.claim select').nth(0).selectOption('H-1')
 await ravi.locator('form.claim select').nth(1).selectOption('S-2')
 check('default qty = min(stock 20, need 25) = 20', (await ravi.getByLabel('Quantity').inputValue()) === '20')
+await ravi.getByLabel('Quantity').fill('0')
+check('disabled button explains why', (await claimBtn.isDisabled()) &&
+  (await ravi.locator('form.claim .why-disabled').textContent()).includes('Enter at least 1'))
 await ravi.getByLabel('Quantity').fill('30')
 check('over-stock qty disabled with reason', (await ravi.locator('form.claim .why-disabled').textContent()).includes("Only 20 on H-1"))
 await ravi.getByLabel('Quantity').fill('10')
@@ -99,6 +104,12 @@ check('409 shows alternate hub chips', chips.length > 0 && chips[0].includes('on
 await shot(ravi, '04-volunteer-409-alternatives')
 await ravi.locator('.refusal .chip').first().click()
 check('chip switches hub selection', (await ravi.locator('form.claim select').nth(0).inputValue()) !== 'H-1')
+await ravi.reload()
+await ravi.locator('.map svg').waitFor()
+check('suggestion never defaults to an empty hub', (await sel.nth(0).inputValue()) !== 'H-1')
+
+check('map labels are explicit ("on shelf", "needs")', (await ravi.locator('.node-label', { hasText: 'on shelf' }).count()) >= 2 &&
+  (await ravi.locator('.node-label', { hasText: 'needs' }).count()) >= 1)
 
 // ---- start delivery
 await ravi.locator('.run-card', { hasText: 'S-2' }).getByRole('button', { name: 'Start delivery' }).click()
@@ -136,6 +147,9 @@ const verdict = await coord.locator('.verdict').textContent()
 const chain = await coord.locator('.chain').textContent()
 check('lab PASS (2 x 200 / 3 x 409)', verdict.startsWith('PASS'), verdict)
 check('lab stock chain 20 → 10 → 0', chain.includes('20 → 10 → 0') && chain.includes('now 0'), chain)
+check('lab shows Retries column + latency note', (await coord.locator('.lab-table th', { hasText: 'Retries' }).count()) === 1 &&
+  (await coord.locator('.lab-note').textContent()).length > 20)
+console.log('lab note:', await coord.locator('.lab-note').textContent())
 await coord.screenshot({ path: `${SHOTS}09-concurrency-lab.png` })
 
 // ---- volunteer lab is coordinator-only

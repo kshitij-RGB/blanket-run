@@ -100,20 +100,23 @@ export default function ConcurrencyLab({ open, onClose, user, refresh }) {
         {rows.length > 0 && (
           <table className="lab-table">
             <thead>
-              <tr><th>#</th><th>HTTP</th><th>Result</th><th>Latency</th></tr>
+              <tr><th>#</th><th>HTTP</th><th>Result</th><th title="TransactionConflict retries inside Lambda">Retries</th><th>Latency</th></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.i} className={r.status === 200 ? 'won' : 'lost'}>
                   <td>{r.i}</td>
                   <td className="mono">{r.status}</td>
-                  <td>{r.status === 200 ? `CLAIMED${r.data.retries ? ` (${r.data.retries} retry)` : ''}` : r.data.error || r.data.message}</td>
-                  <td className="mono">{Math.round(r.ms)} ms</td>
+                  <td>{r.status === 200 ? 'CLAIMED' : r.data.error || r.data.message}</td>
+                  <td className="mono">{r.data.retries ?? '–'}</td>
+                  <td className="mono">{Math.round(r.ms)} ms{r.data.cold_start ? ' ❄' : ''}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
+
+        {rows.length > 0 && <p className="lab-note">{latencyNote(rows)}</p>}
 
         {after && (
           <div className="lab-result">
@@ -131,4 +134,18 @@ export default function ConcurrencyLab({ open, onClose, user, refresh }) {
       </aside>
     </>
   )
+}
+
+/** Explain latency from what this run actually reported, never a canned claim. */
+function latencyNote(rows) {
+  const retried = rows.filter((r) => r.data.retries > 0)
+  const cold = rows.filter((r) => r.data.cold_start)
+  const parts = []
+  if (retried.length) {
+    parts.push(`${retried.length} request${retried.length > 1 ? 's' : ''} hit real DynamoDB contention (TransactionConflict: another claim was writing the same hub at that instant) and retried after a random backoff, which adds latency.`)
+  } else {
+    parts.push('No TransactionConflict this run: DynamoDB serialised the 5 transactions without cancelling any.')
+  }
+  if (cold.length) parts.push(`❄ = Lambda cold start (new instance, about +0.5 s) on ${cold.length} request${cold.length > 1 ? 's' : ''}.`)
+  return parts.join(' ')
 }

@@ -1,16 +1,20 @@
 import { useState } from 'react'
 import { send } from '../api'
-import { REASONS, URGENCY, URGENCY_ORDER, byId } from '../lib'
+import { REASONS, URGENCY, URGENCY_ORDER, byId, suggestRun } from '../lib'
 
 const rank = (s) => URGENCY_ORDER.indexOf(s.urgency)
 
 export default function ClaimForm({ board, refresh, toast }) {
-  const [hubId, setHubId] = useState('')
-  const [shelterId, setShelterId] = useState('')
+  // '' = follow the suggestion (re-evaluated on every poll, so it never points at an empty hub).
+  const [chosenHub, setHubId] = useState('')
+  const [chosenShelter, setShelterId] = useState('')
   const [qtyText, setQtyText] = useState(null) // null = follow the default
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState(null)
 
+  const suggestion = suggestRun(board, chosenShelter)
+  const shelterId = chosenShelter || suggestion.shelterId || ''
+  const hubId = chosenHub || suggestion.hubId || ''
   const hubs = byId(board.hubs, 'hub_id')
   const shelters = byId(board.shelters, 'shelter_id')
   const hub = hubs[hubId]
@@ -28,8 +32,8 @@ export default function ClaimForm({ board, refresh, toast }) {
   const pickShelter = pick(setShelterId)
 
   let reason = null
-  if (!hub) reason = 'Choose a hub to take blankets from.'
-  else if (!shelter) reason = 'Choose a shelter to deliver to.'
+  if (!shelter) reason = 'Every shelter is covered right now.'
+  else if (!hub) reason = 'No hub has blankets on the shelf. Ask a coordinator to restock.'
   else if (hub.available_qty === 0) reason = `${hub.hub_id} shelf is empty. Pick another hub.`
   else if (shelter.open_need === 0) reason = `${shelter.shelter_id} needs nothing more right now.`
   else if (!Number.isInteger(qty) || qty < 1) reason = 'Enter at least 1 blanket.'
@@ -48,6 +52,8 @@ export default function ClaimForm({ board, refresh, toast }) {
       if (status === 200) {
         toast('ok', `Claimed ${qty} from ${hubId} for ${shelterId}. Start delivery within ${board.lease_seconds} s.`)
         setQtyText(null)
+        setHubId('')
+        setShelterId('')
       } else if (status === 409) {
         setRefusal(data)
       } else {
@@ -70,7 +76,7 @@ export default function ClaimForm({ board, refresh, toast }) {
         <label>
           From hub
           <select value={hubId} onChange={(e) => pickHub(e.target.value)}>
-            <option value="">Choose hub…</option>
+            {!hubId && <option value="">No hub has stock</option>}
             {board.hubs.map((h) => (
               <option key={h.hub_id} value={h.hub_id}>
                 {h.hub_id} · {h.available_qty ? `${h.available_qty} on shelf` : 'empty'}
@@ -81,7 +87,7 @@ export default function ClaimForm({ board, refresh, toast }) {
         <label>
           To shelter
           <select value={shelterId} onChange={(e) => pickShelter(e.target.value)}>
-            <option value="">Choose shelter…</option>
+            {!shelterId && <option value="">Every shelter is covered</option>}
             {sortedShelters.map((s) => (
               <option key={s.shelter_id} value={s.shelter_id}>
                 {s.shelter_id} · {s.urgency} · {s.open_need ? `needs ${s.open_need}` : 'covered'}
@@ -104,6 +110,7 @@ export default function ClaimForm({ board, refresh, toast }) {
           {busy ? 'Claiming…' : qty >= 1 && hub && shelter ? `Claim ${qty} blanket${qty === 1 ? '' : 's'}` : 'Claim'}
         </button>
         {reason && !busy && <p className="why-disabled">{reason}</p>}
+        {!reason && !chosenHub && !chosenShelter && <p className="suggested">Suggested: most urgent need, nearest hub with stock</p>}
       </div>
 
       {refusal && (
