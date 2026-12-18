@@ -33,5 +33,5 @@ resolve_s3 = true
 s3_prefix = "blanket-run"
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = false
-parameter_overrides = "Stage=prod"
+parameter_overrides = "Stage=prod AllowedOrigins=https://main.diiviy83kuvb7.amplifyapp.com"
 tags = "project=blanket-run stage=prod"

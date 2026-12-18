@@ -36,10 +36,10 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **Why:** builds and hosts the React frontend straight from the public GitHub repo, with `VITE_API_URL` and Cognito ids as environment variables.
 - **What breaks without it:** no public URL for judges or volunteers.
 - **Demo shot:** Amplify console → app connected to `kshitij-RGB/blanket-run`, latest build green, then the live URL.
-- **Status:** planned (Phase 4).
+- **Status:** verified: app `blanket-run` (diiviy83kuvb7) builds `main` from GitHub via the Amplify GitHub App, monorepo root `frontend`, prod env vars set by `scripts/amplify_setup.sh`. Live at https://main.diiviy83kuvb7.amplifyapp.com; browser e2e passes against it.
 
 ## AWS SAM / AWS CloudFormation
 - **Why:** the whole backend (tables, functions, API, authorizer, scheduler role, user pool) is one `template.yaml`; `blanket-run-dev` and `blanket-run` stacks are created from it, and `scripts/teardown.sh` removes them.
 - **What breaks without it:** manual console setup that cannot be reproduced from the repo.
 - **Demo shot:** CloudFormation console → `blanket-run` stack Resources tab.
-- **Status:** verified: `blanket-run-dev` stack deployed from template.yaml. Prod stack: Phase 4.
+- **Status:** verified: `blanket-run-dev` and `blanket-run` (prod) stacks deployed from template.yaml. Prod CORS allows only the Amplify origin (checked with a preflight from another origin: no allow-origin header).

@@ -3,7 +3,7 @@
 Plain-language notes for learning and interviews. Updated after every phase.
 For each part: what it does, why we chose it, what we rejected, trade-offs, and three likely interview questions.
 
-**Covered so far:** Phase 1 (backend, sections 1–11) and Phase 2 (frontend + login, sections 12–18). Amplify Hosting comes in Phase 4.
+**Covered so far:** Phase 1 (backend, 1–11), Phase 2 (frontend + login, 12–18), Phase 4 (production + hosting, 19–21).
 
 ---
 
@@ -331,3 +331,52 @@ There's also a **lazy fallback**: `GET /board`, and a claim that would otherwise
 1. *How do you project lat/lng onto a flat SVG?* Linear mapping inside a bounding box, with longitude multiplied by cos(mid-latitude) so east–west distances aren't stretched (an equirectangular projection, fine at city scale).
 2. *How do you test UI flows that need two users at once?* Two browser contexts with separate logins; one empties the hub while the other's form still shows old stock, then we assert the 409 and its alternatives.
 3. *How did you run headless Chrome without admin rights?* Downloaded the missing system libraries' .deb files with `apt-get download`, unpacked them locally, and pointed `LD_LIBRARY_PATH` at them.
+
+---
+
+# Phase 4: production and hosting
+
+## 19. AWS Amplify Hosting (frontend from GitHub)
+
+**What it does.** Amplify watches the `main` branch of the public GitHub repo. On every push it runs `amplify.yml`: in the `frontend` folder (a "monorepo app root"), install with `npm ci` on Node 22, `npm run build`, and publish `frontend/dist` to a global CDN with HTTPS at `https://main.diiviy83kuvb7.amplifyapp.com`. The API URL and Cognito ids are **Amplify environment variables** that Vite bakes into the bundle at build time (`VITE_*`). `scripts/amplify_setup.sh` copies them from the prod stack's outputs, so they never drift by hand.
+
+**Why.** Push to deploy, HTTPS and CDN with no servers, and it's the AWS-native way to host a static React app.
+
+**Rejected: S3 + CloudFront by hand.** Same result, but we'd write the bucket policy, Origin Access Control, cache invalidation and a CI pipeline ourselves. **Rejected: Vercel/Netlify.** Fine products, but the hackathon is about building on AWS.
+
+**Trade-offs.** `VITE_*` values are public (they're in the JavaScript anyone can download), which is fine: an API URL and Cognito pool/client ids are not secrets; security comes from the JWT authorizer. Changing them needs a rebuild. Connecting GitHub used the Amplify GitHub App (installed only on this repo), which needs a one-time browser approval.
+
+**Interview questions.**
+1. *Are the environment variables in the frontend secret?* No. Anything shipped to the browser is public. Real secrets stay server-side; our API is protected by Cognito tokens, not by hiding its URL.
+2. *What is a monorepo app root?* The repo holds backend and frontend; Amplify is told to build only `frontend/` (`appRoot` in amplify.yml plus `AMPLIFY_MONOREPO_APP_ROOT`).
+3. *How do you deploy a change?* `git push` to main: Amplify builds and swaps the site atomically; a failed build leaves the old version live.
+
+## 20. Locking CORS to the real site
+
+**What it does.** The prod API's CORS config allows exactly one origin, the Amplify URL (`AllowedOrigins` parameter in `samconfig.toml`). Dev still allows `*` so `localhost:5173` works. We checked it: a preflight from the Amplify origin gets `Access-Control-Allow-Origin`, a preflight from another origin gets none, so browsers on other sites can't read prod responses.
+
+**Why.** Defence in depth: even with a stolen token in some other web page, the browser won't hand that page our responses.
+
+**Rejected: `*` in prod.** Convenient, but needlessly open.
+
+**Trade-offs.** A new frontend domain (custom domain, preview branches) must be added to the list and redeployed. CORS only restrains browsers; curl ignores it, which is why authentication still matters.
+
+**Interview questions.**
+1. *What does CORS protect against?* Other websites' JavaScript reading your API's responses in a user's browser. It is not authentication.
+2. *What is a preflight?* An automatic `OPTIONS` request the browser sends before a cross-origin request with custom headers (like `Authorization`) to ask which origins, methods and headers are allowed.
+3. *Why different CORS for dev and prod?* Dev must work from localhost; prod should only trust the real site.
+
+## 21. Dev and prod, and measuring honestly
+
+**What it does.** Two copies of the whole backend from one template: `blanket-run-dev` (tests reset it freely) and `blanket-run` (prod, used by the Amplify site and the demo). Each has its own tables, user pool, demo users and schedule group. The same e2e script runs against either: `STAGE=prod npm run e2e -- <url>`.
+
+**Honest latency.** Each `POST /claims` response says whether that request hit a Lambda **cold start** and how many **TransactionConflict retries** it took (also on 409s). The Concurrency Lab explains slow requests from these fields instead of guessing. In our runs the slow 409s (about 1 s) were cold starts, not retries, and the Lab says so.
+
+**Rejected: one shared stack.** Every test run would wipe the demo data and users.
+
+**Trade-offs.** Two of everything (still about $0 idle: on-demand tables, pay-per-use Lambda and API Gateway).
+
+**Interview questions.**
+1. *How do you detect a cold start inside Lambda?* A module-level flag set at import time: the first invocation of a new execution environment sees it as true, then flips it.
+2. *Why separate stacks instead of separate tables in one stack?* Full isolation (users, schedules, API, IAM) with no risk of a test touching prod, from the same template.
+3. *Why report metrics per request rather than just averages?* To explain a specific outcome on screen ("this one was slow because of a cold start") and avoid claiming causes we didn't observe.
