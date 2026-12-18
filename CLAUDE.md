@@ -69,7 +69,8 @@ Dark "night shift relief ops" look. Header: server clock, leased, on the road, l
 ## Working rules
 - Separate dev and prod stacks (`blanket-run-dev`, `blanket-run`); use `sam sync --watch` on dev while iterating.
 - Commit after every working step with a clear message. Repo is public: never commit secrets, .env.local, keys, or .aws-sam/.
-- Keep a running `docs/aws-usage.md`: each service, why it is used, what breaks without it.
+- Keep a running `docs/aws-usage.md`: each service, why it is used, what breaks without it, Demo shot, Status.
+- Update `docs/how-it-works.md` after every phase (user's interview study notes, plain language): per component what it does, why chosen, rejected alternative + why, trade-offs, 3 likely interview questions with short answers. Commit it with the phase.
 - Least-privilege IAM in the template (no wildcard actions except where the service requires it).
 - Tag all resources `project=blanket-run`. Write `scripts/teardown.sh`.
 

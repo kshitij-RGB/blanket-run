@@ -6,31 +6,31 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **Why:** Hubs, Shelters and Claims tables (on-demand, PITR on). `TransactWriteItems` is the core of the system: one claim atomically decrements hub stock, reserves shelter need and writes the claim, or does none of it.
 - **What breaks without it:** two volunteers can read "20 on shelf", both claim 20, and one drives to an empty hub. That double-claim is the problem this project solves.
 - **Demo shot:** DynamoDB console → `Hubs` table items: H-1 `available_qty` goes 20 → 0 after the Concurrency Lab fires 5 parallel claims; `Claims` items show 2 CLAIMED.
-- **Status:** planned (Phase 1).
+- **Status:** verified on `blanket-run-dev` (race.py: 2 × 200 / 3 × 409, 20 → 0; 10 × 2 blankets absorbed real TransactionConflicts).
 
 ## AWS Lambda
 - **Why:** `ApiFunction` (Python 3.14 router for all REST routes) and `ExpireClaimFunction` (invoked by EventBridge Scheduler to release an expired lease).
 - **What breaks without it:** no server-side place to run conditional transactions; clients cannot be trusted to enforce stock rules.
 - **Demo shot:** Lambda console → `ExpireClaimFunction` → Monitor → CloudWatch log line `claim expired` ~90 s after an unstarted claim.
-- **Status:** planned (Phase 1).
+- **Status:** verified on `blanket-run-dev` (smoke.py; expire-claim invoked by Scheduler). Account concurrency limit is 10, so 20 parallel requests get 503s; request a Service Quotas increase before any larger demo.
 
 ## Amazon API Gateway (HTTP API)
 - **Why:** public HTTPS entry point, CORS, per-route JWT authorization and throttling in front of `ApiFunction`.
 - **What breaks without it:** no authenticated, throttled public API for the Amplify frontend.
 - **Demo shot:** API Gateway console → Routes list with the JWT authorizer attached; terminal running `scripts/race.py` against the execute-api URL.
-- **Status:** planned (Phase 1).
+- **Status:** verified on `blanket-run-dev` (401 without token, JWT authorizer on all 7 routes).
 
 ## Amazon EventBridge Scheduler
 - **Why:** each claim gets a one-time `at(expires_at)` schedule (auto-deleted after it runs) that invokes `ExpireClaimFunction`, so an abandoned 90 s lease returns stock to the hub even if nobody has the board open. Deleted when the claim starts delivery or is cancelled. `GET /board` also lazily expires overdue leases, so the UI is exact to the second.
 - **What breaks without it:** abandoned claims lock blankets forever (or until someone happens to load the board).
 - **Demo shot:** EventBridge Scheduler console → schedule group `blanket-run-<stage>` showing a `claim-<uuid>` schedule right after a claim, gone after it fires; Hubs stock restored.
-- **Status:** planned (Phase 1).
+- **Status:** verified on `blanket-run-dev` (smoke.py: schedule created per claim, deleted on start/cancel, abandoned lease EXPIRED ~20 s after lease end with no board polling, schedule self-deleted).
 
 ## Amazon Cognito
 - **Why:** user pool with `coordinators` and `volunteers` groups; the HTTP API JWT authorizer rejects unauthenticated calls and the Lambda enforces coordinator-only routes from the `cognito:groups` claim. `volunteer_name` comes from the token, never the request body.
 - **What breaks without it:** anyone could reset the board, restock hubs or claim under someone else's name.
 - **Demo shot:** login screen → volunteer account cannot see coordinator controls; Cognito console → Users and groups.
-- **Status:** planned (Phase 1 backend, Phase 2 login UI).
+- **Status:** backend verified on `blanket-run-dev` (groups enforced, 403s, name from token; demo users via scripts/seed_users.py). Login UI: Phase 2.
 
 ## AWS Amplify Hosting
 - **Why:** builds and hosts the React frontend straight from the public GitHub repo, with `VITE_API_URL` and Cognito ids as environment variables.
@@ -42,4 +42,4 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **Why:** the whole backend (tables, functions, API, authorizer, scheduler role, user pool) is one `template.yaml`; `blanket-run-dev` and `blanket-run` stacks are created from it, and `scripts/teardown.sh` removes them.
 - **What breaks without it:** manual console setup that cannot be reproduced from the repo.
 - **Demo shot:** CloudFormation console → `blanket-run` stack Resources tab.
-- **Status:** planned (Phase 1).
+- **Status:** verified: `blanket-run-dev` stack deployed from template.yaml. Prod stack: Phase 4.
