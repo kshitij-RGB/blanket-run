@@ -93,4 +93,4 @@ Dark "night shift relief ops" look. Header: server clock, leased, on the road, l
 
 ## End-of-project checklist
 - [ ] After the video is recorded: reset the prod demo board (Coordinator tools → Reset demo board).
-- [ ] After the video is recorded: rotate the prod demo passwords (re-run `scripts/seed_users.py prod` with new passwords, or `aws cognito-idp admin-set-user-password --permanent` per user). The old ones were shared and also printed in local session logs. Never commit the new ones.
+- [ ] After the video is recorded: rotate the prod demo passwords (`backend/.venv/bin/python scripts/seed_users.py prod --rotate`: new random passwords, saved only to the gitignored `scripts/.demo-users.json`). The old ones were shared and also printed in local session logs. Never commit the new ones.

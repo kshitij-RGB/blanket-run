@@ -30,13 +30,13 @@ def password():
             return pw
 
 
-def main(stage):
+def main(stage, rotate=False):
     pool = outputs(stage)["UserPoolId"]
     idp = boto3.client("cognito-idp", region_name=REGION)
     store = json.loads(USERS_FILE.read_text()) if USERS_FILE.exists() else {}
     known = store.get(stage, {})
     for username, name, group in DEMO:
-        pw = known.get(username, {}).get("password") or password()
+        pw = (not rotate and known.get(username, {}).get("password")) or password()
         try:
             idp.admin_create_user(UserPoolId=pool, Username=username, MessageAction="SUPPRESS",
                                   UserAttributes=[{"Name": "name", "Value": name}])
@@ -54,4 +54,5 @@ def main(stage):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "dev")
+    args = [a for a in sys.argv[1:] if a != "--rotate"]
+    main(args[0] if args else "dev", rotate="--rotate" in sys.argv)
