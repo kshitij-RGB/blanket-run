@@ -11,6 +11,7 @@ const SHOTS = new URL('./screenshots/', import.meta.url).pathname
 mkdirSync(SHOTS, { recursive: true })
 
 const problems = []
+let staleView = false
 const results = []
 const check = (label, ok, detail = '') => {
   results.push(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok ? '' : `  -> ${detail}`}`)
@@ -23,10 +24,15 @@ async function session(username, viewport = { width: 1440, height: 960 }) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: viewport.width < 500 ? 2 : 1 })
   const page = await ctx.newPage()
   // Expected refusals (409 contention, 403 role check) are logged by the browser as resource errors.
-  const expected = /status of (409|403) \(\)/
+  const expected = /status of (409|403) \(\)|net::ERR_FAILED/
   page.on('console', (m) => m.type() === 'error' && !expected.test(m.text()) && problems.push(`console[${username}]: ${m.text()}`))
   page.on('pageerror', (e) => problems.push(`pageerror[${username}]: ${e.message}`))
-  page.on('requestfailed', (r) => problems.push(`requestfailed[${username}]: ${r.url()} ${r.failure()?.errorText}`))
+  // ERR_ABORTED = the browser cancelled an in-flight poll on reload; ERR_FAILED on /board = our simulated stale view.
+  page.on('requestfailed', (r) => {
+    const err = r.failure()?.errorText || ''
+    if (err.includes('ERR_ABORTED') || (staleView && r.url().endsWith('/board'))) return
+    problems.push(`requestfailed[${username}]: ${r.url()} ${err}`)
+  })
   await page.goto(BASE)
   await page.getByLabel('Username').fill(username)
   await page.getByLabel('Password').fill(users[username].password)
@@ -87,8 +93,12 @@ const left = await ravi.locator('.lease span').first().textContent()
 check('lease countdown runs (<= 90 s)', /^\d+ s/.test(left) && parseInt(left) <= 90 && parseInt(left) >= 80, left)
 await shot(ravi, '03-volunteer-claimed')
 
-// ---- 409 with alternatives: meena empties H-1 while ravi's form still shows the old stock
+// ---- 409 with alternatives: meena empties H-1 while ravi's form still shows the old stock.
+// Live push would update ravi's form within ~0.5 s, so simulate a stale view (e.g. a dropped connection)
+// by failing ravi's GET /board refreshes during this step.
 const meena = await session('meena')
+staleView = true
+await ravi.route('**/board', (route) => route.abort('failed'))
 await ravi.locator('form.claim select').nth(0).selectOption('H-1')
 await ravi.locator('form.claim select').nth(1).selectOption('S-1')
 await ravi.getByLabel('Quantity').fill('10')
@@ -101,6 +111,8 @@ await claimBtn.click()
 await waitText(ravi, 'HUB_STOCK_EXHAUSTED')
 const chips = await ravi.locator('.refusal .chip').allTextContents()
 check('409 shows alternate hub chips', chips.length > 0 && chips[0].includes('on shelf'), chips.join(' | '))
+await ravi.unroute('**/board')
+staleView = false
 await shot(ravi, '04-volunteer-409-alternatives')
 await ravi.locator('.refusal .chip').first().click()
 check('chip switches hub selection', (await ravi.locator('form.claim select').nth(0).inputValue()) !== 'H-1')
