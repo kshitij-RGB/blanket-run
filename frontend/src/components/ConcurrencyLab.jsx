@@ -65,6 +65,7 @@ export default function ConcurrencyLab({ open, onClose, user, refresh }) {
 
   const wins = rows.filter((r) => r.status === 200).sort((a, b) => a.done - b.done)
   const refused = rows.filter((r) => r.status === 409)
+  const offered = refused.find((r) => r.data.alternate_hubs?.length)?.data.alternate_hubs || []
   const chain = start ? [start.stock, ...wins.map((_, k) => start.stock - (k + 1) * QTY)] : []
   const expectedWins = start ? Math.min(N, Math.floor(start.stock / QTY), Math.floor(start.need / QTY)) : 0
   const pass = phase === 'done' && after && wins.length === expectedWins && refused.length === N - expectedWins &&
@@ -117,6 +118,14 @@ export default function ConcurrencyLab({ open, onClose, user, refresh }) {
         )}
 
         {rows.length > 0 && <p className="lab-note">{latencyNote(rows)}</p>}
+        {offered.length > 0 && (
+          <div className="chips lab-alts">
+            <span>Refused claims were offered:</span>
+            {offered.map((h) => (
+              <span key={h.hub_id} className="chip chip-static">{h.hub_id} · {h.available_qty} on shelf · {h.distance_km} km</span>
+            ))}
+          </div>
+        )}
 
         {after && (
           <div className="lab-result">

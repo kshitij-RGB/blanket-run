@@ -159,6 +159,7 @@ const verdict = await coord.locator('.verdict').textContent()
 const chain = await coord.locator('.chain').textContent()
 check('lab PASS (2 x 200 / 3 x 409)', verdict.startsWith('PASS'), verdict)
 check('lab stock chain 20 → 10 → 0', chain.includes('20 → 10 → 0') && chain.includes('now 0'), chain)
+check('lab shows the alternatives offered to refused claims', (await coord.locator('.lab-alts .chip').count()) >= 1)
 check('lab shows Retries column + latency note', (await coord.locator('.lab-table th', { hasText: 'Retries' }).count()) === 1 &&
   (await coord.locator('.lab-note').textContent()).length > 20)
 console.log('lab note:', await coord.locator('.lab-note').textContent())
