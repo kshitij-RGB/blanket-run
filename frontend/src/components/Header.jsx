@@ -1,12 +1,14 @@
-import { POLL_MS } from '../useBoard'
+import { POLL_MS, SAFETY_POLL_MS } from '../useBoard'
 import { serverClock } from '../lib'
 
-export default function Header({ user, board, lastOk, error, now, onLab, onLogout }) {
+export default function Header({ user, board, lastOk, error, now, push, lastPush, onLab, onLogout }) {
   const claims = board?.claims || []
   const leased = claims.filter((c) => c.status === 'CLAIMED')
   const onRoad = claims.filter((c) => c.status === 'IN_TRANSIT')
   const age = now - lastOk
-  const link = !lastOk || (error && age > POLL_MS) ? 'offline' : age > POLL_MS * 2.5 ? 'stale' : 'live'
+  const maxAge = push === 'live' ? SAFETY_POLL_MS : POLL_MS
+  const link = !lastOk || (error && age > POLL_MS) ? 'offline' : age > maxAge * 2.5 ? 'stale' : push === 'live' ? 'push' : 'live'
+  const flash = lastPush && now - lastPush < 1200
   const sum = (list) => list.reduce((n, c) => n + c.quantity, 0)
 
   return (
@@ -16,8 +18,9 @@ export default function Header({ user, board, lastOk, error, now, onLab, onLogou
         <Stat label="Server time" value={board ? serverClock(now, board.offset) : '--:--:--'} mono />
         <Stat label="Leased" value={`${leased.length}`} sub={`${sum(leased)} blankets`} tone="leased" />
         <Stat label="On the road" value={`${onRoad.length}`} sub={`${sum(onRoad)} blankets`} tone="road" />
-        <div className={`link link-${link}`} title={error ? error.message : `Polling every ${POLL_MS / 1000}s`}>
-          <i /> {link === 'live' ? 'Live' : link === 'stale' ? 'Stale' : 'Offline'}
+        <div className={`link link-${link} ${flash ? 'link-flash' : ''}`}
+          title={error ? error.message : push === 'live' ? 'WebSocket push (DynamoDB Streams), 30 s safety poll' : `Polling every ${POLL_MS / 1000} s`}>
+          <i /> {{ push: 'Live push', live: `Polling ${POLL_MS / 1000} s`, stale: 'Stale', offline: 'Offline' }[link]}
         </div>
       </div>
       <div className="who">

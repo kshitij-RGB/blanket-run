@@ -16,5 +16,6 @@ env.write_text(
     f"VITE_AWS_REGION={out['Region']}\n"
     f"VITE_USER_POOL_ID={out['UserPoolId']}\n"
     f"VITE_USER_POOL_CLIENT_ID={out['UserPoolClientId']}\n"
+    f"VITE_WS_URL={out.get('WebSocketUrl', '')}\n"
 )
 print(f"wrote {env} for {stage}")

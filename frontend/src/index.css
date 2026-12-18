@@ -91,6 +91,9 @@ label { display: grid; gap: .3rem; font-size: .8rem; color: var(--muted); text-t
 .link { display: flex; align-items: center; gap: .4rem; font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .link i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
 .link-live i { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: beacon 2s infinite; }
+.link-push { color: var(--ok); }
+.link-push i { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: beacon 2s infinite; }
+.link-flash i { background: #fff; box-shadow: 0 0 10px 3px #6ee7a0; animation: none; }
 .link-stale i { background: var(--leased); }
 .link-offline i { background: var(--danger); }
 .link-offline { color: var(--danger); }

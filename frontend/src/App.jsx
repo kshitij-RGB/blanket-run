@@ -27,8 +27,8 @@ export default function App() {
 }
 
 function Board({ user, onLogout }) {
-  const { board, error, lastOk, refresh } = useBoard(true)
-  const { toasts, push } = useToasts()
+  const { board, error, lastOk, refresh, push, lastPush } = useBoard(true)
+  const { toasts, push: toast } = useToasts()
   const now = useNow(250)
   const [labOpen, setLabOpen] = useState(false)
   const [recommendations, setRecommendations] = useState({})
@@ -44,23 +44,23 @@ function Board({ user, onLogout }) {
 
   return (
     <div className="app">
-      <Header user={user} board={board} lastOk={lastOk} error={error} now={now} onLab={() => setLabOpen(true)} onLogout={onLogout} />
+      <Header user={user} board={board} lastOk={lastOk} error={error} now={now} push={push} lastPush={lastPush} onLab={() => setLabOpen(true)} onLogout={onLogout} />
       {!board ? (
         <main className="loading">{error ? `Cannot reach the API: ${error.message}` : 'Loading board…'}</main>
       ) : (
         <main className="layout">
           {user.isCoordinator && (
-            <RerouteBanner board={board} recommendations={recommendations} refresh={refresh} toast={push} />
+            <RerouteBanner board={board} recommendations={recommendations} refresh={refresh} toast={toast} />
           )}
           <div className="col-map">
             <SupplyMap hubs={board.hubs} shelters={board.shelters} claims={board.claims.filter((c) => ACTIVE.includes(c.status))} />
             <Explainer />
           </div>
           <div className="col-side">
-            {!user.isCoordinator && <ClaimForm board={board} refresh={refresh} toast={push} />}
-            <Ledger board={board} user={user} now={now} refresh={refresh} toast={push} />
+            {!user.isCoordinator && <ClaimForm board={board} refresh={refresh} toast={toast} />}
+            <Ledger board={board} user={user} now={now} refresh={refresh} toast={toast} />
             {user.isCoordinator ? (
-              <CoordinatorPanel board={board} refresh={refresh} toast={push} onShelterResult={onShelterResult} />
+              <CoordinatorPanel board={board} refresh={refresh} toast={toast} onShelterResult={onShelterResult} />
             ) : (
               <LockedTools refresh={refresh} />
             )}
