@@ -3,10 +3,10 @@
 FRESH BUILD. Started after the 8 AM IST Dec 17 kickoff. Do NOT copy or read files from `~/blanket-run` (an earlier pre-kickoff prototype). Write everything new in this repo. Design notes below were planned before kickoff; all code is written during the event (disclosed in the writeup).
 
 ## Judging rules (hard constraints)
-- Judges score ONLY three things: the public GitHub repo, a < 3 min YouTube video, and the writeup. No live demo.
+- Judges score ONLY three things: the public GitHub repo, a < 3 min YouTube video, and a short writeup (problem, build, where AWS fits). No live demo. Criteria: see "Judging" below.
 - Anything not shown in the video does not count. Every AWS service must appear on screen (see "Demo shot" lines in `docs/aws-usage.md`).
 - Never claim a feature (README, writeup, video, UI copy) that is not working and shown.
-- Repo history must match the event dates: commit small and often. Never read, copy or diff anything from `~/blanket-run`.
+- Repo history must match the event dates (Dec 17–20): commit small and often. Never read, copy or diff anything from `~/blanket-run`.
 
 ## Scope (cut on Dec 18, a day behind)
 - SKIP Tier 3 entirely and Amazon Location Service. Map stays a stylised SVG; recommendations use Haversine distance.
