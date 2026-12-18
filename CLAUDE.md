@@ -1,54 +1,86 @@
 # Blanket Run — Winter Hacks (WeMakeDevs x AWS), Dec 17–20, 2026 (solo)
 
-Real-time winter relief logistics app: prevents double-claiming of scarce blankets across relief hubs and shelters during cold waves. Focus on execution, verification and clean code — no basic explanations.
+FRESH BUILD. Started after the 8 AM IST Dec 17 kickoff. Do NOT copy or read files from `~/blanket-run` (an earlier pre-kickoff prototype). Write everything new in this repo. Design notes below were planned before kickoff; all code is written during the event (disclosed in the writeup).
+
+## Judging rules (hard constraints)
+- Judges score ONLY three things: the public GitHub repo, a < 3 min YouTube video, and the writeup. No live demo.
+- Anything not shown in the video does not count. Every AWS service must appear on screen (see "Demo shot" lines in `docs/aws-usage.md`).
+- Never claim a feature (README, writeup, video, UI copy) that is not working and shown.
+- Repo history must match the event dates: commit small and often. Never read, copy or diff anything from `~/blanket-run`.
+
+## Scope (cut on Dec 18, a day behind)
+- SKIP Tier 3 entirely and Amazon Location Service. Map stays a stylised SVG; recommendations use Haversine distance.
+- WebSocket push (Tier 2) only if time allows after Phase 4; polling is the shipped real-time path.
+
+## The problem
+During cold waves, relief hubs hold scarce blankets and night shelters need them. Volunteers coordinating over WhatsApp double-claim the same stock: two volunteers drive to a hub for the same 10 blankets, one arrives to an empty shelf, and a CRITICAL shelter stays cold. Blanket Run is a real-time board where a claim either atomically reserves stock and shelter need, or is rejected instantly with alternatives. Nobody can double-claim.
+
+## Judging (from wemakedevs.org/aws/winter) — optimise for these
+1. Idea and impact  2. Built on AWS  3. Design and usability  4. Execution (one working feature beats five half-done)  5. Demo video (< 3 min, must SHOW AWS).
+Judges see only: public repo, writeup, video. No live demo. Every AWS service must earn its place and be visible in the video.
 
 ## Environment
-- Windows laptop, Ubuntu WSL 2, Brave browser
-- Python 3.14.4, Node v26.15.0, npm 11.21.3
-- Project root: `~/blanket-run` (`backend/`, `frontend/`)
+Windows + Ubuntu WSL 2, Brave. Python 3.14, Node v26. Region `ap-south-1` (Mumbai). User runs `aws configure` themselves — never ask for or print credentials. Keep a $1 AWS Budget alert in place.
 
-## Cloud target (deploy later)
-AWS SAM (`backend/template.yaml`), HTTP API v2 with CorsConfiguration, single Python 3.14 Lambda router (`backend/app.py`), DynamoDB PAY_PER_REQUEST, Amplify Hosting for frontend (`VITE_API_URL` = execute-api URL), region `ap-south-1`.
+## Architecture (AWS SAM, all IaC in `template.yaml`)
+Tier 1 = must ship. Tier 2 = ship if Tier 1 is solid. Tier 3 = stretch. Verify every service/feature is available in ap-south-1 before building it; if not, say so and propose the closest alternative.
 
-## DynamoDB schema (Model B)
-1. `HubsTable` (PK `hub_id`): hub_id, name, lat, lng, available_qty
-2. `SheltersTable` (PK `shelter_id`): shelter_id, name, lat, lng, urgency (CRITICAL/HIGH/MEDIUM), needed_qty, reserved_qty, open_need (= needed_qty - reserved_qty), delivered_qty
-3. `ClaimsTable` (PK `claim_id` = client UUID request_id for idempotency; GSI `ShelterStatusIndex` PK shelter_id, SK status): hub_id, shelter_id, volunteer_name, quantity, status (CLAIMED/IN_TRANSIT/DELIVERED/CANCELLED/EXPIRED), created_at, expires_at (90s lease while CLAIMED, removed on IN_TRANSIT)
+### Tier 1 — core (correctness story)
+- **Amazon DynamoDB** (on-demand): `Hubs`, `Shelters`, `Claims` (+ GSI `ShelterStatusIndex` PK shelter_id, SK status). Point-in-time recovery on.
+- **AWS Lambda** (python3.14) API router + **Amazon API Gateway HTTP API** with CORS.
+- **DynamoDB TransactWriteItems** for claim/cancel/deliver/reroute/expire — the heart of the project.
+- **Amazon EventBridge Scheduler**: each new claim creates a one-time `at(expires_at)` schedule (ActionAfterCompletion=DELETE) that invokes an `ExpireClaimFunction`. Expiry is a conditional transaction (no-op if the claim already moved on). Delete the schedule on IN_TRANSIT/CANCELLED (ignore not-found). Keep lazy expiry in GET /board as a fallback so the UI is exact to the second.
+- **Amazon Cognito** user pool with groups `coordinators` and `volunteers`; HTTP API JWT authorizer. Coordinator-only routes enforced server-side via the group claim. `volunteer_name` comes from the token, not the body. Seed demo users via a script (no self sign-up needed for judges; document demo logins in README).
+- **AWS Amplify Hosting** for the React frontend, connected to the public GitHub repo, env var `VITE_API_URL` (+ Cognito ids).
 
-## 7 routes (backend/app.py — already written)
-1. `POST /admin/seed` — reset + seed H-1=20, H-2=15, H-3=25; S-1 need 10, S-2 need 25, S-3 need 15 (Hyderabad coords)
-2. `GET /board` — lazily expire CLAIMED where expires_at <= now (atomic restock), return {hubs, shelters, claims, server_epoch}
-3. `POST /claims` — 3-item TransactWriteItems (hub available_qty >= q; shelter open_need >= q; put claim attribute_not_exists), jittered retry on TransactionConflict, idempotent 200 on duplicate request_id, 409 with alternate_hubs / alternate_shelters
-4. `PATCH /claims/{claim_id}/status` — CLAIMED->IN_TRANSIT (lease valid), IN_TRANSIT->DELIVERED (+delivered_qty), CLAIMED/IN_TRANSIT->CANCELLED (restock)
-5. `POST /claims/{claim_id}/reroute` — move quantity to new_shelter_id atomically
-6. `POST /hubs/{hub_id}/restock`
-7. `PATCH /shelters/{shelter_id}` — update needed_qty, open_need = max(0, needed - reserved); if needed < reserved return reroute_required, affected_claims (via GSI), recommended_shelters (highest open_need, then shortest Haversine distance_km)
+### Tier 2 — real-time + map (design/usability story)
+- **DynamoDB Streams → BroadcastFunction → API Gateway WebSocket API**: push board changes to all connected clients (connections table with TTL). Frontend uses WebSocket, falls back to 5 s polling if disconnected. Show two browser windows updating live in the video.
+- **Amazon Location Service**: real Hyderabad map (MapLibre + Location map style via API key) for hubs/shelters/claim lines, and **route calculator** for road distance + ETA in shelter recommendations (fallback to Haversine if the call fails).
 
-## Local dev (AWS account blocked)
-- `backend/local_server.py`: ThreadingHTTPServer on :3000 wrapping app.py with moto `mock_aws`, CORS, auto-seed on startup. Uses a global lock because moto is not thread-safe -> local race test serializes requests (proves conditional checks, not true parallel contention; real DynamoDB handles that with the TransactionConflict retry).
-- `backend/.venv` has boto3 + moto[dynamodb]. `requirements.txt` intentionally empty (Lambda's built-in boto3).
-- Verified: moto 5.x returns CancellationReasons on TransactionCanceledException, so the 409 reason mapping works locally.
-- `local_server.py` blocks its terminal: run it in the background (or a separate terminal) before hitting :3000.
+### Tier 3 — stretch
+- **Amazon Bedrock** "Dispatch copilot": coordinator clicks "Suggest plan"; Lambda sends current board JSON to a Bedrock model (Amazon Nova or Claude, via cross-region inference if needed) and returns a short, structured rebalancing suggestion. Suggestions are advisory only — the human clicks to apply, and applying goes through the normal transactional routes.
+- **Observability**: AWS X-Ray tracing on functions, a CloudWatch dashboard (claims/min, 409s, TransactionConflict retries, p95 latency) defined in the template, structured JSON logs.
+- **Amazon SNS**: email alert to coordinators when a CRITICAL shelter has open need and no active claim for > N minutes.
 
-## AWS status
-- AWS India account 2375-3526-1265: Active in Account Resolution Center, but all services redirect to billing/signup/incomplete (UPI AutoPay stall; card saves drop after OTP).
-- Support case 179744838700887 open (Account and billing -> Account Activation). Monitor passively, no duplicate cases.
-- Plan: build 100% locally Dec 17–18. Deploy with `sam build && sam deploy --guided` once unblocked. Hard cutoff Dec 19 morning: if still blocked, new AWS account with Visa/Mastercard (no UPI), $0.01 budget alert, deploy there before Dec 20.
+## Data model
+- Hubs (PK hub_id): name, lat, lng, available_qty
+- Shelters (PK shelter_id): name, lat, lng, urgency (CRITICAL/HIGH/MEDIUM), needed_qty, reserved_qty, open_need, delivered_qty. Invariant: open_need = max(0, needed_qty - reserved_qty).
+- Claims (PK claim_id = client request_id UUID for idempotency): hub_id, shelter_id, volunteer_name, volunteer_sub, quantity, status (CLAIMED/IN_TRANSIT/DELIVERED/CANCELLED/EXPIRED), created_at, expires_at (90 s lease while CLAIMED, removed on IN_TRANSIT), schedule_name.
+- Seed: H-1 Central Relief Hub 20, H-2 North Depot (Secunderabad) 15, H-3 South Depot (Charminar) 25; S-1 Old City Night Shelter CRITICAL need 10, S-2 Railway Station Camp HIGH need 25, S-3 Riverbank Relief Tent MEDIUM need 15. Real Hyderabad coordinates.
 
-## Current state
-- [x] app.py, local_server.py written; app.py has seed fields (open_need etc.)
-- [x] template.yaml recreated as a file (was accidentally a directory) — verify `ls -la backend/template.yaml` shows `-rw-`
-- [ ] 5-thread race test against :3000 — NOT yet run successfully
-- [ ] frontend/ empty, Vite not scaffolded
+## API (HTTP API, JWT auth)
+- `GET /board` (any user) → {hubs, shelters, claims, server_epoch}; lazy-expires overdue CLAIMED.
+- `POST /claims` (volunteer or coordinator) → 3-item transaction (hub available_qty >= q, shelter open_need >= q, put claim attribute_not_exists). Jittered retry on TransactionConflict (count retries in a metric). Duplicate request_id → 200 with existing claim. 409 with reason HUB_STOCK_EXHAUSTED + alternate_hubs or SHELTER_NEED_FILLED + alternate_shelters.
+- `PATCH /claims/{id}/status` → IN_TRANSIT (lease valid), DELIVERED (+delivered_qty), CANCELLED (restock hub; open_need recomputed with the invariant, NOT blindly + q).
+- `POST /claims/{id}/reroute` (coordinator) → move quantity to new shelter atomically; recompute old shelter open_need with the invariant; optimistic-concurrency conditions on reserved/needed; reason codes TARGET_NEED_FILLED / CLAIM_STATE_CHANGED / REROUTE_CONFLICT.
+- `POST /hubs/{id}/restock` (coordinator)
+- `PATCH /shelters/{id}` (coordinator) → update needed_qty with condition reserved_qty unchanged (retry); if needed < reserved return reroute_required, affected_claims (via GSI), recommended_shelters (highest open_need, then shortest distance/ETA).
+- `POST /admin/seed` (coordinator) → reset demo board.
+- (Tier 3) `POST /copilot/suggest` (coordinator).
 
-## Known bugs to fix
-- `reroute_claim`: old shelter's reserved_qty decreases but open_need is not recomputed. Fix: in the old-shelter update also set open_need = max(0, needed_qty - new reserved) (simplest: after the transaction succeeds, recompute and SET open_need on the old shelter with a condition on reserved_qty; or read needed_qty first and include it in the transaction with a condition that needed_qty is unchanged).
-- `update_shelter`: read-then-write on reserved_qty is not atomic; add ConditionExpression `reserved_qty = :r` and retry on failure.
+## Frontend (React + Vite, JS)
+Dark "night shift relief ops" look. Header: server clock, leased, on the road, live link status. Supply-lines map (dashed = leased, animated = in transit, urgency colours in the legend, Hyderabad area context). Volunteer view: claim form (default qty = min(stock, open need); hub dropdown shows "H-3 · 25 on shelf"; disabled button explains why), 409 alternatives as chips, run ledger with drift-free lease countdown (expires_at vs server_epoch, capped at lease length), start/deliver/cancel. Coordinator view: totals, restock, edit need, reroute banner with one-click reroute or cancel, seed/reset (two-step). "Why no double-claims" explainer (atomic transaction → 90 s lease → auto-expiry by EventBridge Scheduler). Concurrency Lab drawer: re-seeds, fires 5 parallel POST /claims (fresh crypto.randomUUID each, performance.now latency), shows 2 × 200 / 3 × 409, 20 → 10 → 0, and pass/fail. Responsive to 390 px. Login screen with Cognito (Amplify JS auth or hosted UI).
 
-## Next steps (in order)
-1. Start `python3 backend/local_server.py` in the background (venv active), run the 5-thread race (5 × POST /claims, H-1 -> S-2, quantity 10, fresh uuid request_id each). Expect 2× 200 CLAIMED, 3× 409 HUB_STOCK_EXHAUSTED; GET /board shows H-1 available_qty 0, S-2 reserved_qty 20, open_need 5.
-2. Smoke-test every route: IN_TRANSIT, DELIVERED, CANCELLED (restock), lease expiry (temporarily LEASE_SECONDS=5), restock, shelter shrink -> reroute_required, reroute. Fix the two known bugs; re-run tests. Turn these into `backend/test_local.py`.
-3. Scaffold `frontend/` with Vite + React (JS), `.env.local` VITE_API_URL=http://localhost:3000.
-4. Build the UI: single `board` state polled every 4s from GET /board (no Redux, no optimistic UI); Coordinator/Volunteer role toggle; volunteer claim form (default qty = min(hub.available_qty, shelter.open_need)), start delivery, mark delivered, cancel; drift-free lease countdown from `expires_at - server_epoch` (anchor to local time at fetch); coordinator seed/reset, restock, edit needed_qty, reroute banner with 1-click reroute to recommended shelter; Concurrency Lab drawer firing 5 parallel POST /claims via Promise.all with crypto.randomUUID() and per-request performance.now() latency, showing 200/409 results and the 20 -> 10 -> 0 stock change. Clean, distinctive styling.
-5. Verify in browser at http://localhost:5173 (no CORS errors), `npm run build` passes.
-6. Then: README (problem, architecture diagram, concurrency proof, how to run), git commits, deployment once AWS is unblocked.
+## Testing
+- `backend/tests/` unit tests with moto (transactions, invariants, idempotency, expiry, reroute, auth group checks). Bookkeeping check after every test: stock conserved, reserved/delivered match claims, open_need invariant.
+- `scripts/race.py`: 5 (and 20) truly parallel claims against the DEPLOYED API — report status codes, latency, and TransactionConflict retries. This is the real-contention proof (local moto was serialized).
+- Playwright e2e against the Amplify URL (don't run during the demo recording; it resets the board).
+
+## Working rules
+- Separate dev and prod stacks (`blanket-run-dev`, `blanket-run`); use `sam sync --watch` on dev while iterating.
+- Commit after every working step with a clear message. Repo is public: never commit secrets, .env.local, keys, or .aws-sam/.
+- Keep a running `docs/aws-usage.md`: each service, why it is used, what breaks without it.
+- Least-privilege IAM in the template (no wildcard actions except where the service requires it).
+- Tag all resources `project=blanket-run`. Write `scripts/teardown.sh`.
+
+## Phases (do in order, stop and report at each checkpoint)
+0. Tooling: install AWS CLI v2 + latest SAM CLI in WSL; verify `aws sts get-caller-identity` (user runs `aws configure`). Check region availability for Scheduler, Cognito, Location, Bedrock, WebSocket API.
+1. Backend Tier 1 + unit tests → deploy dev → `scripts/race.py` against dev. CHECKPOINT.
+2. Frontend core + Cognito login against dev API. CHECKPOINT (screenshots).
+3. Tier 2: WebSocket push, Location map + routes. CHECKPOINT.
+4. Deploy prod stack, Amplify Hosting from GitHub, seed demo users. CHECKPOINT (live URL).
+5. Tier 3 if time (target: done by Dec 19 noon).
+6. README (problem, architecture diagram, AWS usage table, concurrency proof with deployed numbers, demo logins, how to run/deploy, AI tools used: Gemini for planning, Claude Code for building; disclosure that design was planned before kickoff), writeup draft, video script.
+
+## Schedule
+- Dec 17: Phases 0–2. Dec 18: Phases 3–4 + polish. Dec 19: Phase 5, README, record video. Dec 20: submit in the afternoon (form closes at midnight IST, strict).
