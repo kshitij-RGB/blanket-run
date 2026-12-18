@@ -46,6 +46,7 @@ flowchart LR
   BC -- "@connections: board_changed" --> WS[API Gateway<br/>WebSocket API]
   WS -. "doorbell" .-> UI
   WS --> WSF[Lambda: ws] --> CONN[(DynamoDB<br/>connections, TTL)]
+  API & EXP & BC -. "EMF metric lines,<br/>X-Ray traces" .-> OBS[CloudWatch dashboard<br/>+ AWS X-Ray]
 ```
 
 Everything except the Amplify app is one SAM template ([`template.yaml`](template.yaml)), deployed twice: `blanket-run-dev` and `blanket-run` (prod).
@@ -59,6 +60,7 @@ Everything except the Amplify app is one SAM template ([`template.yaml`](templat
 | Amazon API Gateway | HTTP API with Cognito JWT authorizer and CORS locked to the site; WebSocket API for push |
 | Amazon EventBridge Scheduler | One-time schedule per claim to expire unstarted leases |
 | Amazon Cognito | Users, coordinator/volunteer groups, tokens |
+| Amazon CloudWatch + AWS X-Ray | Dashboard in the template from EMF metrics (claims/min, 200 vs 409, conflict retries, cold starts, p95 latency, concurrency vs limit); traces of every function and AWS call |
 | AWS Amplify Hosting | Builds `frontend/` from this repo on every push |
 | AWS SAM / CloudFormation | All backend infrastructure as code |
 
@@ -91,7 +93,9 @@ No run ever oversold: hub stock never went below 0 and shelter reservations alwa
 
 **Live push** (`frontend/e2e/live.mjs`, two browsers on the Amplify site): a change in one window appeared in the other in **232–804 ms** over 6 rounds. A third window with WebSockets blocked showed "Polling 4 s" and still caught up.
 
-**Tests**: 54 backend unit tests (moto) with a bookkeeping check after every test (stock conserved, reservations match claims, `open_need = max(0, needed − reserved)`); a 21-check browser e2e (Playwright) run against both localhost/dev and the live Amplify URL; `scripts/smoke.py` covers every route on a deployed stack.
+**Where a claim's time goes** (AWS X-Ray, warm `POST /claims` on dev): 100 ms in Lambda, of which DynamoDB `TransactWriteItems` **15 ms** and EventBridge Scheduler `CreateSchedule` **69 ms**. The lease timer, not the transaction, is most of the cost. Tracing added about 60 ms to cold-start init (median 208 → 266 ms, small sample) and nothing measurable warm.
+
+**Tests**: 60 backend unit tests (moto) with a bookkeeping check after every test (stock conserved, reservations match claims, `open_need = max(0, needed − reserved)`); a 22-check browser e2e (Playwright) that passes against both localhost/dev and the live Amplify URL; `scripts/smoke.py` covers every route on a deployed stack.
 
 ## Run it
 

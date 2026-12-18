@@ -408,3 +408,62 @@ Measured on the live site: a change in one window shows up in the other in **0.2
 1. *How do you push updates to browsers on serverless AWS?* API Gateway WebSocket API holds the connections; a Lambda posts to them with the `@connections` management API; connection ids live in DynamoDB.
 2. *What happens if a push is lost or the socket drops?* The 30 s safety poll catches lost notices; on disconnect the app falls back to 4 s polling and reconnects with backoff. We tested a window with WebSockets blocked: it showed "Polling 4 s" and still updated.
 3. *Why not send the board in the push message?* Security (the socket is unauthenticated) and simplicity (one read path). The cost is one small extra request per change.
+
+---
+
+# Observability (Phase 5a)
+
+## 23. CloudWatch dashboard from Embedded Metric Format (EMF)
+
+**What it does.**
+1. At the end of every `POST /claims`, `ApiFunction` prints one JSON log line. The line has an `_aws` block that says "the field `Claims` (1) and the field `ClaimLatency` (ms) are metrics in namespace `BlanketRun/prod`, split by the dimension `Outcome`". The outcome is `200`, `409` or `error`.
+2. CloudWatch Logs reads that line and creates the metrics. Our code makes no CloudWatch API call.
+3. Two more kinds of line: `TransactionRetries` / `TransactionConflicts` per `Operation` (only when a transaction had to retry), and `ColdStarts` per `Function`, printed once by each new Lambda instance.
+4. The dashboard `blanket-run-<stage>` is a resource in `template.yaml`, so it is created with the stack. It has:
+   - claims per minute, stacked 200 vs 409
+   - totals for the time range
+   - retries per operation
+   - cold starts per function
+   - p50/p95 claim latency
+   - API Gateway requests/4xx/5xx/p95
+   - Lambda concurrency against the account limit of 10
+   - a short "how to read this" note
+
+**Why EMF.** No extra latency or failure mode on the request path (it's just `print`). The same line stays searchable in Logs Insights, and percentiles (p95) work on it.
+
+**Why a namespace per stage.** Dev tests and prod demo traffic never mix on one graph.
+
+**Rejected: `PutMetricData` from the Lambda.** That is an extra network call on every claim (tens of ms), it needs IAM, and it fails if CloudWatch is slow. **Rejected: only the built-in Lambda/API Gateway metrics.** They can't tell a 409 refusal (the system working) from a 403 or a 400. All three are just "4xx" to API Gateway.
+
+**Trade-offs.**
+- Metrics appear about a minute after the request, not instantly.
+- Each metric + dimension value is a separate custom metric (we have about 10 per stage). Beyond the free 10 they cost about $0.30 per metric-month, charged per hour of use, so a few cents for this event.
+- A dashboard resource can't take tags.
+
+**Interview questions.**
+1. *What is EMF?* A JSON log format: an `_aws` block lists which fields are metrics, their units and dimensions. CloudWatch extracts the metrics from the log line asynchronously.
+2. *Why is a 409 shown as a normal outcome, not an error?* Here a 409 means the transaction correctly refused a claim that would have double-booked stock or need. Counting it as an error would page someone for the system doing its job. Real errors (`error`, API 5xx) are separate lines.
+3. *How do you get p95 latency for one route?* Emit latency as an EMF metric with `Unit: Milliseconds` and use the `p95` statistic. CloudWatch keeps the distribution, not just an average.
+
+## 24. AWS X-Ray tracing
+
+**What it does.**
+- `Tracing: Active` is set on all four functions in the template Globals. Lambda records every invocation, including the cold-start `Initialization` phase, and SAM adds the X-Ray write permission to each role.
+- A small layer adds the **X-Ray SDK**. `tracing.py` patches `botocore`, so each AWS call becomes a timed subsegment: DynamoDB `TransactWriteItems`, Scheduler `CreateSchedule`, `@connections` posts.
+- The service map then draws functions → tables / Scheduler / WebSocket API.
+
+**What it showed us.** In a warm claim of 100 ms, the DynamoDB transaction took **15 ms** and creating the EventBridge Scheduler timer took **69 ms**. The lease timer, not the transaction, is most of a claim's latency. A possible next step is to create the timer asynchronously. We haven't done it, because creating it inside the request means a claim never exists without its expiry timer.
+
+**Why a layer built with `--no-deps`.** `aws-xray-sdk` depends on `botocore`, which the Lambda runtime already has. A normal install would bundle a second, different botocore (tens of MB) next to the runtime's `boto3`. The layer's Makefile installs only `aws-xray-sdk` and `wrapt` wheels for arm64 / Python 3.14, about 2.5 MB. Cost: about +60 ms cold-start init, measured; warm requests are unchanged.
+
+**Rejected: AWS Distro for OpenTelemetry (ADOT) layer.** It is the long-term direction (the X-Ray SDKs are in maintenance mode). But it adds a collector extension to every cold start, and we are already fighting a 10-concurrency limit. **Rejected: Lambda tracing without the SDK.** You see that a function ran, but not which AWS call inside it was slow, which is exactly what found the Scheduler cost.
+
+**Trade-offs.**
+- The HTTP API itself can't emit X-Ray segments (only REST APIs can), so traces start at Lambda.
+- Calls made from worker threads (the broadcast fan-out) are only traced when the thread carries the trace context; we chose to skip, not log errors.
+- Traces are sampled (the first request each second plus 5%), so not every claim has one.
+
+**Interview questions.**
+1. *What does X-Ray add over logs?* A per-request timeline across services: which downstream call took how long, and where errors happened, joined by a trace id.
+2. *How do you trace AWS SDK calls in Python Lambda?* Turn on active tracing, then patch botocore with the X-Ray SDK (or use OpenTelemetry instrumentation). Every client call becomes a subsegment.
+3. *Did tracing change performance?* Measured +~60 ms on cold-start init from importing the SDK, and no visible change warm. Sampling keeps the cost and overhead bounded.

@@ -44,6 +44,28 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **Demo shot:** Amplify console → app connected to `kshitij-RGB/blanket-run`, latest build green, then the live URL.
 - **Status:** verified: app `blanket-run` (diiviy83kuvb7) builds `main` from GitHub via the Amplify GitHub App, monorepo root `frontend`, prod env vars set by `scripts/amplify_setup.sh`. Live at https://main.diiviy83kuvb7.amplifyapp.com; browser e2e passes against it.
 
+## Amazon CloudWatch (dashboard + Embedded Metric Format) and AWS X-Ray
+- **Why:** shows that the claim logic holds up under real use, and where the time goes.
+  - Every `POST /claims` prints one **Embedded Metric Format** log line: `Outcome` 200 / 409 / error, plus latency in ms. CloudWatch turns that line into custom metrics; there is no metrics API call on the request path.
+  - Also logged: TransactionConflict retries per operation, and one `ColdStarts` line the first time each function instance runs.
+  - The dashboard `blanket-run-<stage>` is defined in `template.yaml`. It shows:
+    - claims/min, 200 vs 409
+    - conflict retries
+    - cold starts
+    - p95 claim latency
+    - HTTP API 4xx/5xx and p95
+    - Lambda concurrency against the account limit of 10
+  - **X-Ray** active tracing runs on all four functions. The X-Ray SDK, in a small layer, patches botocore, so every DynamoDB, Scheduler and `@connections` call is a subsegment of the trace.
+- **What breaks without it:** we could prove "no oversell" only by running scripts. We couldn't see live that refusals are working as designed, how many conflicts were absorbed, or why a request was slow (cold start, a slow Scheduler call, or throttling).
+- **Demo shot:**
+  1. CloudWatch → Dashboards → `blanket-run-prod` right after a few Concurrency Lab runs. Point at the orange 409 bars next to the green 200s, the retries bar, and the concurrency line touching the red limit of 10.
+  2. Then X-Ray → Traces → open one `POST /claims` trace. The timeline shows `TransactWriteItems` (~15 ms) and then `CreateSchedule` (~70 ms).
+- **Status:** verified on dev and prod (Dec 18).
+  - All 10 metric series appeared in `BlanketRun/dev`: Claims and ClaimLatency per Outcome, ColdStarts for api/broadcast/expire/ws, and TransactionConflicts/Retries for claim. Every dashboard widget rendered real data (checked with `GetMetricWidgetImage`).
+  - The X-Ray service map shows the 4 functions, the 4 DynamoDB tables, Scheduler and execute-api.
+  - In a warm claim trace, the request took 100 ms, of which `CreateSchedule` was 69 ms and `TransactWriteItems` 15 ms.
+  - Cost: the X-Ray SDK layer added about 60 ms to cold-start init (median 208 → 266 ms over a small sample). Warm requests are unaffected.
+
 ## AWS SAM / AWS CloudFormation
 - **Why:** the whole backend (tables, functions, API, authorizer, scheduler role, user pool) is one `template.yaml`; `blanket-run-dev` and `blanket-run` stacks are created from it, and `scripts/teardown.sh` removes them.
 - **What breaks without it:** manual console setup that cannot be reproduced from the repo.

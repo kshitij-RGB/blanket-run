@@ -1,4 +1,4 @@
-# Demo video script (target 2:40, hard limit < 2:45)
+# Demo video script (2:40, hard limit < 2:45)
 
 Everything shown must be real and working (judging rules). Record on **prod**: https://main.diiviy83kuvb7.amplifyapp.com.
 
@@ -8,8 +8,15 @@ Everything shown must be real and working (judging rules). Record on **prod**: h
 1. **Warm up** (avoids cold starts on camera): sign in as `asha`, open the Concurrency Lab, run it once, close. Then **Reset demo board… → Confirm**.
 2. Two Brave windows side by side, 1280 px wide each, zoom 90%. **Left:** `ravi` (volunteer). **Right:** `asha` (coordinator). Both headers show **LIVE PUSH**.
 3. Architecture diagram: the Mermaid diagram from the README, rendered on GitHub (full-screen, zoomed).
-4. AWS console tabs in ap-south-1 for the 2:08 shots: DynamoDB `blanket-run-prod-hubs` items, EventBridge Scheduler group `blanket-run-prod`, **CloudWatch dashboard** (needs Phase 5a, not built yet), Cognito user pool `blanket-run-prod` → Groups, CloudFormation stack `blanket-run` → Resources.
-5. Hide bookmarks and notifications. Record 1080p.
+4. AWS console tabs in ap-south-1 for the 1:52 shots:
+   - DynamoDB `blanket-run-prod-hubs` items
+   - EventBridge Scheduler group `blanket-run-prod`
+   - **CloudWatch** → Dashboards → `blanket-run-prod`, time range 1 h
+   - **X-Ray** → Traces, filtered to `service("blanket-run-prod-api")`, with a trace that includes `CreateSchedule` open on its timeline
+   - Cognito user pool `blanket-run-prod` → Groups
+   - CloudFormation stack `blanket-run` → Resources
+5. **Feed the dashboard:** run the Concurrency Lab 3–4 times at least 2 minutes before the console takes. EMF metrics arrive about a minute late.
+6. Hide bookmarks and notifications. Record 1080p.
 
 ## Script
 
@@ -24,13 +31,13 @@ Everything shown must be real and working (judging rules). Record on **prod**: h
 | **1:22–1:30** | Left: Coordinator tools → **Reset demo board** → `HTTP 403 FORBIDDEN` | "Volunteers can press coordinator buttons, and the API refuses them. Roles come from Cognito and are enforced on the server." |
 | **1:30–1:44** | Right: S-2 **Set need** 4 → orange **Reroute needed** banner → **Reroute to …** → banner clears; left updates | "A shelter fills up and needs fewer blankets than are on the way. The coordinator gets a reroute banner and moves the run to the shelter that needs it most, in one click, atomically." |
 | **1:44–1:52** | Architecture diagram, full screen | "Under the hood: the React app is hosted on Amplify from GitHub. Every request goes through API Gateway with a Cognito token to Lambda and DynamoDB transactions, and a second API Gateway, for WebSockets, pushes changes back." |
-| **1:52–2:22** | AWS console, about 6 s each: (1) **DynamoDB** `blanket-run-prod-hubs` items, H-1 `available_qty` 0; (2) **EventBridge Scheduler** group `blanket-run-prod` with a `claim-…` schedule; (3) **CloudWatch dashboard**: claims/min, 200 vs 409, conflict retries, cold starts, p95; (4) **Cognito** groups `coordinators` / `volunteers`; (5) **CloudFormation** stack `blanket-run` resources | "Here it is on AWS. The hub that went to zero. One Scheduler timer per claim. A CloudWatch dashboard of claims, refusals, conflict retries and cold starts. Cognito groups for roles. And the whole backend as one SAM template, deployed as dev and prod stacks." |
-| **2:22–2:36** | Both windows, live board, then the closing card: **https://main.diiviy83kuvb7.amplifyapp.com** · **github.com/kshitij-RGB/blanket-run** · **"Built solo for Winter Hacks 2026"** | "Blanket Run: every blanket claimed once, delivered where it's needed most. The live app, the code and the measured race results are linked here." |
+| **1:52–2:26** | AWS console, six shots of about 5–7 s: (1) **DynamoDB** `blanket-run-prod-hubs` items, H-1 `available_qty` 0; (2) **EventBridge Scheduler** group `blanket-run-prod` with a `claim-…` schedule; (3) **CloudWatch dashboard** `blanket-run-prod`: green 200s next to orange 409s, retries, cold starts, p95, concurrency line; (4) **X-Ray** trace of one `POST /claims`: `TransactWriteItems` then `CreateSchedule` on the timeline; (5) **Cognito** groups `coordinators` / `volunteers`; (6) **CloudFormation** stack `blanket-run` resources | "Here it is on AWS. The hub that went to zero. One Scheduler timer per claim. A CloudWatch dashboard, defined in the template, of claims, refusals, conflict retries and cold starts. X-Ray shows where a claim's time goes: a few milliseconds in the transaction, most of it creating the timer. Cognito groups for roles. And the whole backend as one SAM template, deployed as dev and prod stacks." |
+| **2:26–2:40** | Both windows, live board, then the closing card: **https://main.diiviy83kuvb7.amplifyapp.com** · **github.com/kshitij-RGB/blanket-run** · **"Built solo for Winter Hacks 2026"** | "Blanket Run: every blanket claimed once, delivered where it's needed most. The live app, the code and the measured race results are linked here." |
 
-Total: 2:36.
+Total: 2:40.
 
 ## Notes for the edit
 - Record the 1:10 scene so the lease ends on camera: make the claim during the Lab take, then roll. When the countdown hits 0 the app fetches the board and the server expires the lease on the spot. The Scheduler timer is the backstop for when nobody has the app open; don't claim it fired at that exact second.
 - Only narrate retries or cold starts if the Lab shows them (Retries column, ❄ marks). Re-run after the warm-up if a ❄ distracts.
-- The CloudWatch dashboard shot depends on Phase 5a. If it doesn't ship, swap in the Lambda `blanket-run-prod-broadcast` log line `"msg": "broadcast", "sent": 2`.
+- X-Ray voice-over: say "most of it creating the timer" only if the trace on screen shows `CreateSchedule` as the longest bar. That was true on dev (15 ms vs 69 ms). X-Ray samples requests, so pick a trace that has both calls.
 - After recording, **Reset demo board** so the live site starts clean.
