@@ -1,8 +1,12 @@
 """ApiFunction: single Lambda router behind the HTTP API (payload format 2.0, Cognito JWT authorizer)."""
 
+import tracing  # noqa: F401  (first: patches botocore for X-Ray before any client exists)
+
 import json
+import time
 import traceback
 
+import metrics
 import relief
 from web import ApiError, caller, json_body, respond
 
@@ -17,28 +21,27 @@ ROUTES = {
 }
 
 
-_cold = True  # True only for the first request served by this Lambda execution environment
-
-
-def handler(event, context):
-    global _cold
-    cold, _cold = _cold, False
-    route = event.get("routeKey")
+def dispatch(route, event):
     try:
         if route not in ROUTES:
             raise ApiError(404, "NOT_FOUND", f"No route {route}")
         who = caller(event)
-        status, body = ROUTES[route](who, event.get("pathParameters") or {}, json_body(event))
-        if route == "POST /claims":
-            body["cold_start"] = cold
-        return respond(status, body)
+        return ROUTES[route](who, event.get("pathParameters") or {}, json_body(event))
     except ApiError as exc:
         if exc.status >= 500 or exc.status == 409:
             print(json.dumps({"msg": "api error", "route": route, "status": exc.status, "code": exc.code}))
-        body = exc.body()
-        if route == "POST /claims":
-            body["cold_start"] = cold
-        return respond(exc.status, body)
+        return exc.status, exc.body()
     except Exception:
         print(json.dumps({"msg": "unhandled", "route": route, "trace": traceback.format_exc()}))
-        return respond(500, {"error": "INTERNAL", "message": "Internal error"})
+        return 500, {"error": "INTERNAL", "message": "Internal error"}
+
+
+def handler(event, context):
+    started = time.perf_counter()
+    cold = metrics.cold_start("api")
+    route = event.get("routeKey")
+    status, body = dispatch(route, event)
+    if route == "POST /claims":
+        body["cold_start"] = cold
+        metrics.claim(status, (time.perf_counter() - started) * 1000, body.get("retries", 0), cold)
+    return respond(status, body)

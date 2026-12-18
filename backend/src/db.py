@@ -1,6 +1,5 @@
 """DynamoDB access: clients, (de)serialisation, scans and a retrying TransactWriteItems."""
 
-import json
 import os
 import random
 import time
@@ -11,6 +10,8 @@ import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.config import Config
 from botocore.exceptions import ClientError
+
+import metrics
 
 HUBS = os.environ.get("HUBS_TABLE", "Hubs")
 SHELTERS = os.environ.get("SHELTERS_TABLE", "Shelters")
@@ -136,7 +137,7 @@ def transact(build, op):
         try:
             client().transact_write_items(TransactItems=items)
             if attempt:
-                emit_metric(op, conflicts, attempt)
+                metrics.transaction(op, conflicts, attempt)
             return attempt
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "TransactionCanceledException":
@@ -151,31 +152,5 @@ def transact(build, op):
                 raise TxCancelled(codes, attempt) from exc
             conflicts += conflict
             time.sleep(random.uniform(0, min(0.4, 0.025 * 2**attempt)))
-    emit_metric(op, conflicts, MAX_ATTEMPTS)
+    metrics.transaction(op, conflicts, MAX_ATTEMPTS)
     raise ConflictExhausted(op)
-
-
-def emit_metric(op, conflicts, retries):
-    """CloudWatch Embedded Metric Format: one log line becomes two custom metrics."""
-    print(
-        json.dumps(
-            {
-                "_aws": {
-                    "Timestamp": int(time.time() * 1000),
-                    "CloudWatchMetrics": [
-                        {
-                            "Namespace": "BlanketRun",
-                            "Dimensions": [["Operation"]],
-                            "Metrics": [
-                                {"Name": "TransactionConflicts", "Unit": "Count"},
-                                {"Name": "TransactionRetries", "Unit": "Count"},
-                            ],
-                        }
-                    ],
-                },
-                "Operation": op,
-                "TransactionConflicts": conflicts,
-                "TransactionRetries": retries,
-            }
-        )
-    )

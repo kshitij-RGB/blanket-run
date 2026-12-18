@@ -21,6 +21,8 @@ Globals:
     CodeUri: backend/src/
     MemorySize: 512
     Timeout: 15
+    Tracing: Active  # X-Ray: SAM adds the AWSXrayWriteOnlyAccess managed policy to each role
+    Layers: [!Ref XRaySdkLayer]
     Environment:
       Variables:
         HUBS_TABLE: !Ref HubsTable
@@ -30,6 +32,7 @@ Globals:
         SCHEDULE_GROUP: !Ref ClaimExpiryScheduleGroup
         SCHEDULER_ROLE_ARN: !GetAtt SchedulerInvokeRole.Arn
         CONNECTIONS_TABLE: !Ref ConnectionsTable
+        METRICS_NAMESPACE: !Sub BlanketRun/${Stage}
 
 Resources:
   # ---------- data ----------
@@ -355,6 +358,92 @@ Resources:
           Type: DynamoDB
           Properties: {Stream: !GetAtt ClaimsTable.StreamArn, StartingPosition: LATEST, BatchSize: 100, MaximumRetryAttempts: 2}
 
+  # ---------- observability ----------
+  XRaySdkLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub blanket-run-${Stage}-xray-sdk
+      Description: AWS X-Ray SDK (patches botocore so DynamoDB / Scheduler calls appear in traces)
+      ContentUri: backend/layers/xray/
+      CompatibleRuntimes: [python3.14]
+      CompatibleArchitectures: [arm64]
+    Metadata:
+      BuildMethod: makefile
+
+  OpsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub blanket-run-${Stage}
+      DashboardBody: !Sub |
+        {
+          "start": "-PT3H",
+          "periodOverride": "inherit",
+          "widgets": [
+            {"type": "timeSeries", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {
+              "title": "Claims per minute: 200 reserved vs 409 refused",
+              "region": "${AWS::Region}", "view": "timeSeries", "stacked": true, "stat": "Sum", "period": 60,
+              "metrics": [
+                ["BlanketRun/${Stage}", "Claims", "Outcome", "200", {"label": "200 reserved", "color": "#2ca02c"}],
+                [".", ".", ".", "409", {"label": "409 refused (with alternatives)", "color": "#ff7f0e"}],
+                [".", ".", ".", "error", {"label": "other errors", "color": "#d62728"}]
+              ],
+              "yAxis": {"left": {"min": 0, "label": "claims / min", "showUnits": false}}}},
+            {"type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {
+              "title": "Totals for the selected time range",
+              "region": "${AWS::Region}", "view": "singleValue", "stat": "Sum", "setPeriodToTimeRange": true,
+              "metrics": [
+                ["BlanketRun/${Stage}", "Claims", "Outcome", "200", {"label": "Claims reserved (200)"}],
+                [".", ".", ".", "409", {"label": "Claims refused (409)"}],
+                [".", "TransactionRetries", "Operation", "claim", {"label": "Claim retries after TransactionConflict"}],
+                [".", "ColdStarts", "Function", "api", {"label": "API cold starts"}]
+              ]}},
+            {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {
+              "title": "TransactionConflict retries absorbed, per operation",
+              "region": "${AWS::Region}", "view": "bar", "stat": "Sum", "period": 60,
+              "metrics": [
+                [{"expression": "SEARCH('{BlanketRun/${Stage},Operation} MetricName=\"TransactionRetries\"', 'Sum', 60)", "id": "retries", "label": "${!PROP('Dim.Operation')}"}]
+              ],
+              "yAxis": {"left": {"min": 0, "showUnits": false}}}},
+            {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {
+              "title": "Cold starts per function",
+              "region": "${AWS::Region}", "view": "bar", "stat": "Sum", "period": 300,
+              "metrics": [
+                [{"expression": "SEARCH('{BlanketRun/${Stage},Function} MetricName=\"ColdStarts\"', 'Sum', 300)", "id": "cold", "label": "${!PROP('Dim.Function')}"}]
+              ],
+              "yAxis": {"left": {"min": 0, "showUnits": false}}}},
+            {"type": "metric", "x": 0, "y": 12, "width": 12, "height": 6, "properties": {
+              "title": "POST /claims latency inside Lambda (ms)",
+              "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+              "metrics": [
+                ["BlanketRun/${Stage}", "ClaimLatency", "Outcome", "200", {"stat": "p95", "label": "p95 reserved (200)", "color": "#2ca02c"}],
+                [".", ".", ".", "409", {"stat": "p95", "label": "p95 refused (409)", "color": "#ff7f0e"}],
+                [".", ".", ".", "200", {"stat": "p50", "label": "p50 reserved (200)", "color": "#98df8a"}]
+              ],
+              "yAxis": {"left": {"min": 0, "label": "ms", "showUnits": false}}}},
+            {"type": "metric", "x": 12, "y": 12, "width": 12, "height": 6, "properties": {
+              "title": "HTTP API: requests, errors and p95 latency (all routes)",
+              "region": "${AWS::Region}", "view": "timeSeries", "period": 60,
+              "metrics": [
+                ["AWS/ApiGateway", "Count", "ApiId", "${HttpApi}", {"stat": "Sum", "label": "requests / min"}],
+                [".", "4xx", ".", ".", {"stat": "Sum", "label": "4xx (409 refusals, 403)", "color": "#ff7f0e"}],
+                [".", "5xx", ".", ".", {"stat": "Sum", "label": "5xx (503 = Lambda throttled)", "color": "#d62728"}],
+                [".", "Latency", ".", ".", {"stat": "p95", "label": "p95 latency (ms)", "yAxis": "right", "color": "#1f77b4"}]
+              ],
+              "yAxis": {"left": {"min": 0, "showUnits": false}, "right": {"min": 0, "label": "ms", "showUnits": false}}}},
+            {"type": "metric", "x": 0, "y": 18, "width": 12, "height": 6, "properties": {
+              "title": "Lambda concurrency vs the account limit",
+              "region": "${AWS::Region}", "view": "timeSeries", "period": 60,
+              "metrics": [
+                ["AWS/Lambda", "ConcurrentExecutions", {"stat": "Maximum", "label": "concurrent executions (account)"}],
+                [".", "Throttles", "FunctionName", "${ApiFunction}", {"stat": "Sum", "label": "API throttles", "color": "#d62728"}]
+              ],
+              "annotations": {"horizontal": [{"label": "account concurrency limit (10, new account)", "value": 10}]},
+              "yAxis": {"left": {"min": 0, "showUnits": false}}}},
+            {"type": "text", "x": 12, "y": 18, "width": 12, "height": 6, "properties": {"markdown":
+              "### How to read this\n* **Claims/min**: every POST /claims logs one Embedded Metric Format line (Outcome 200 / 409 / error, latency). No metrics API calls.\n* **409 refused** is the system working: the transaction refused a claim that would have double-booked stock or need.\n* **Retries**: TransactionConflict on the same hub/shelter items, absorbed by jittered retry before the user sees anything.\n* **Traces**: X-Ray, Trace Map. A claim trace shows ApiFunction, then DynamoDB TransactWriteItems, then Scheduler CreateSchedule.\n\nNamespace: BlanketRun/${Stage}"}}
+          ]
+        }
+
 Outputs:
   ApiUrl:
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
@@ -368,3 +457,5 @@ Outputs:
     Value: !Ref ClaimExpiryScheduleGroup
   WebSocketUrl:
     Value: !Sub wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/live
+  DashboardUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/blanket-run-${Stage}

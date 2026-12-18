@@ -1,5 +1,7 @@
 """BroadcastFunction: DynamoDB Streams (Hubs, Shelters, Claims) -> push "board_changed" to every socket."""
 
+import tracing  # noqa: F401  (first: patches botocore for X-Ray)
+
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -9,6 +11,7 @@ import boto3
 
 import clock
 import db
+import metrics
 from ws_handler import CONNECTIONS
 
 
@@ -18,6 +21,7 @@ def management():
 
 
 def handler(event, context):
+    metrics.cold_start("broadcast")
     tables = sorted({r["eventSourceARN"].split("/")[1] for r in event.get("Records", [])})
     message = json.dumps({"type": "board_changed", "tables": tables, "at": round(clock.now(), 3)}).encode()
     connections = [c["connection_id"] for c in db.scan(CONNECTIONS)]

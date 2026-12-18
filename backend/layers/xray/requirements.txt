@@ -1,0 +1,3 @@
+# X-Ray SDK for the XRaySdkLayer. Installed with --no-deps: botocore already ships in the Lambda runtime.
+aws-xray-sdk==2.16.0
+wrapt==2.5.2

@@ -4,17 +4,21 @@ The socket is a doorbell: it only ever carries "board changed" notices, never bo
 re-fetch GET /board through the Cognito-protected HTTP API, so an unauthenticated socket leaks nothing.
 """
 
+import tracing  # noqa: F401  (first: patches botocore for X-Ray)
+
 import json
 import os
 
 import clock
 import db
+import metrics
 
 CONNECTIONS = os.environ.get("CONNECTIONS_TABLE", "Connections")
 CONNECTION_TTL_SECONDS = 2 * 3600  # API Gateway closes sockets after 2 h anyway
 
 
 def handler(event, context):
+    metrics.cold_start("ws")
     ctx = event["requestContext"]
     route, connection_id = ctx["routeKey"], ctx["connectionId"]
     if route == "$connect":
