@@ -27,4 +27,4 @@ Five parallel claims for 10 blankets from a hub of 20: always 2 × 200 and 3 × 
 SMS claims for volunteers without mobile data, and a real road map with ETAs.
 
 ## Honest notes
-I designed it before the Dec 17 kickoff and wrote all the code during the event, using Gemini for planning and Claude Code for building. The new account's Lambda concurrency limit (10) throttles 20-way bursts. The map is a schematic.
+I planned the design before the Dec 17 kickoff, using Gemini. I designed the architecture and data model and built it during the event with Claude Code as my coding assistant, reviewing and testing every change. The new account's Lambda concurrency limit (10) throttles 20-way bursts. The map is a schematic.

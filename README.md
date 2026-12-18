@@ -148,4 +148,4 @@ docs/                    aws-usage.md, how-it-works.md, writeup.md, video-script
 
 - **Gemini** was used for planning: problem framing, architecture options and the phase plan.
 - **Claude Code** was used for building: writing code, tests and infrastructure, running the deployments and verification, and drafting docs. Every number above comes from a script run against real AWS, not from the model.
-- **Disclosure:** the design (data model, API and the transaction approach) was planned before the Dec 17 kickoff. **All code in this repository was written during the event** (Dec 17–20, 2026); the commit history shows the build step by step.
+- **Disclosure:** the design (data model, API and the transaction approach) was planned before the Dec 17 kickoff. I designed the architecture and data model and built it during the event with Claude Code as my coding assistant, reviewing and testing every change. The commit history (Dec 17–20, 2026) shows the build step by step.
