@@ -8,7 +8,7 @@ Built on the Blanket Run idea from the Winter Hacks example list.
 In a cold wave, hubs hold scarce blankets that night shelters need tonight. On WhatsApp, two volunteers read "20 on the shelf", both drive for the same blankets, one finds an empty shelf, and a critical shelter waits. It's a race condition paid for in the cold.
 
 ## Who it's for
-Volunteers with a phone and a vehicle, and the coordinators who run hubs and night shelters.
+Volunteers with a phone and a vehicle, and coordinators running hubs and shelters.
 
 ## What I built
 One live board. The claim form suggests the most urgent shelter and the nearest hub with stock. A claim either **atomically** takes the blankets and reserves the shelter's need, or is refused instantly with the nearest alternatives. A claim is a 90-second lease: start the run or the blankets go back. Coordinators restock, edit need and reroute runs in one click. An in-app Concurrency Lab fires five simultaneous claims at a hub that can satisfy two, and shows exactly two winners.
