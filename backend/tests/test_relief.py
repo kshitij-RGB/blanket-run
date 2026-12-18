@@ -107,6 +107,24 @@ def test_five_claims_two_win_three_get_hub_exhausted(api):
     assert (s2["reserved_qty"], s2["open_need"]) == (20, 5)
 
 
+def test_hub_reason_preferred_when_dynamodb_reports_only_shelter(api, monkeypatch):
+    """Real DynamoDB may flag just one of two failing conditions; the hub reason must still win."""
+    api.claim(quantity=10)
+    api.claim(quantity=10)  # H-1 now 0, S-2 open_need 5: both conditions fail for the next claim
+    real = db.client().transact_write_items
+
+    def shelter_only(**kwargs):
+        try:
+            return real(**kwargs)
+        except ClientError as exc:
+            exc.response["CancellationReasons"] = [{"Code": "None"}, {"Code": "ConditionalCheckFailed"}, {"Code": "None"}]
+            raise
+
+    monkeypatch.setattr(db.client(), "transact_write_items", shelter_only)
+    status, data = api.claim(quantity=10)
+    assert (status, data["error"]) == (409, "HUB_STOCK_EXHAUSTED")
+
+
 def test_shelter_need_filled_offers_alternates_by_urgency(api):
     status, data = api.claim(hub_id="H-3", shelter_id="S-1", quantity=11)
     assert (status, data["error"]) == (409, "SHELTER_NEED_FILLED")

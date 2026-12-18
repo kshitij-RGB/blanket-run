@@ -192,7 +192,8 @@ def create_claim(caller, body):
     except db.TxCancelled as exc:
         if exc.failed(2):
             return _replay(_claim(claim_id), caller)
-        if exc.failed(0):
+        # When both conditions fail DynamoDB may report only one; prefer the hub if it is really short.
+        if exc.failed(0) or _hub(hub_id)["available_qty"] < qty:
             raise ApiError(
                 409, "HUB_STOCK_EXHAUSTED", f"{hub_id} does not have {qty} blankets left",
                 alternate_hubs=alternate_hubs(shelter, hub_id, qty),
