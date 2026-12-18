@@ -38,6 +38,17 @@ function Board({ user, onLogout }) {
     if (error?.status === 401) onLogout()
   }, [error, onLogout])
 
+  // When the earliest lease runs out, fetch the board: GET /board expires it on the spot (exact to the second),
+  // instead of waiting for the next poll or for EventBridge Scheduler.
+  useEffect(() => {
+    if (!board) return
+    const ends = board.claims.filter((c) => c.status === 'CLAIMED').map((c) => c.expires_at)
+    if (!ends.length) return
+    const serverNow = Date.now() / 1000 + (board.offset || 0)
+    const id = setTimeout(refresh, Math.max(0, Math.min(...ends) - serverNow) * 1000 + 300)
+    return () => clearTimeout(id)
+  }, [board, refresh])
+
   const onShelterResult = (d) => {
     if (d.reroute_required) setRecommendations((r) => ({ ...r, [d.shelter.shelter_id]: d.recommended_shelters }))
   }
