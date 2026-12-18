@@ -5,18 +5,18 @@
 Built on the Blanket Run idea from the Winter Hacks example list.
 
 ## The problem
-In a cold wave, relief hubs hold a few hundred blankets and night shelters need them tonight. On WhatsApp, two volunteers read "20 on the shelf", both drive across the city for the same blankets, one finds an empty shelf, and a critical shelter waits another hour. It's a race condition paid for in the cold.
+In a cold wave, hubs hold scarce blankets that night shelters need tonight. On WhatsApp, two volunteers read "20 on the shelf", both drive for the same blankets, one finds an empty shelf, and a critical shelter waits. It's a race condition paid for in the cold.
 
 ## Who it's for
-Volunteers with a phone and a vehicle, and the coordinators who run hubs and night shelters for an NGO or city control room.
+Volunteers with a phone and a vehicle, and the coordinators who run hubs and night shelters.
 
 ## What I built
-One live board. The claim form suggests the most urgent shelter and the nearest hub with stock. A claim either **atomically** takes the blankets and reserves the shelter's need, or is refused instantly with the nearest alternatives. A claim is a 90-second lease: start the run or the blankets go back. Coordinators restock, edit need and reroute runs in one click. Every window updates within a second. An in-app Concurrency Lab fires five simultaneous claims at a hub that can satisfy two, and shows exactly two winners.
+One live board. The claim form suggests the most urgent shelter and the nearest hub with stock. A claim either **atomically** takes the blankets and reserves the shelter's need, or is refused instantly with the nearest alternatives. A claim is a 90-second lease: start the run or the blankets go back. Coordinators restock, edit need and reroute runs in one click. An in-app Concurrency Lab fires five simultaneous claims at a hub that can satisfy two, and shows exactly two winners.
 
 ## Where AWS fits
 - **DynamoDB `TransactWriteItems`** with conditions: stock, need and the claim change together or not at all, so nothing oversells.
-- **EventBridge Scheduler** sets a one-time timer per claim; a **Lambda** expires abandoned leases even when nobody has the app open.
-- **DynamoDB Streams → Lambda → API Gateway WebSocket** pushes "board changed" to every browser; data flows only through the authenticated API.
+- **EventBridge Scheduler** sets a one-time timer per claim; a **Lambda** expires abandoned leases even with the app closed.
+- **DynamoDB Streams → Lambda → API Gateway WebSocket** pushes "board changed"; data flows only through the authenticated API.
 - **Cognito** groups plus the **HTTP API JWT authorizer**: volunteers who try coordinator actions get a visible 403.
 - **Amplify Hosting** builds the React app from GitHub; **SAM** defines everything else as code.
 
