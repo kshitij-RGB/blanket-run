@@ -53,6 +53,21 @@ export function suggestRun(board, chosenShelterId) {
   const shelter = board.shelters.find((s) => s.shelter_id === chosenShelterId) ||
     [...board.shelters].filter((s) => s.open_need > 0).sort((a, b) => rank(a) - rank(b) || b.open_need - a.open_need)[0]
   if (!shelter) return {}
-  const hub = board.hubs.filter((h) => h.available_qty > 0).sort((a, b) => haversineKm(a, shelter) - haversineKm(b, shelter))[0]
+  const hub = board.hubs.filter((h) => h.available_qty > 0)
+    .sort((a, b) => trip(board, a, shelter).distance_km - trip(board, b, shelter).distance_km)[0]
   return { shelterId: shelter.shelter_id, hubId: hub?.hub_id }
+}
+
+/** One trip: road distance + ETA from the board's Amazon Location matrix, else straight line (no ETA). */
+export function trip(board, from, to) {
+  const id = (n) => n.hub_id || n.shelter_id
+  const road = board.routes?.[`${id(from)}>${id(to)}`]
+  if (road) return { distance_km: road.km, eta_min: road.min, distance_source: 'road' }
+  return { distance_km: Math.round(haversineKm(from, to) * 10) / 10, eta_min: null, distance_source: 'straight' }
+}
+
+/** "2.8 km · 15 min" by road, or "2.1 km straight" when routing was unavailable. */
+export function tripLabel(t) {
+  if (t?.distance_km == null) return ''
+  return t.distance_source === 'road' && t.eta_min ? `${t.distance_km} km · ${t.eta_min} min` : `${t.distance_km} km straight`
 }

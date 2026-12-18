@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { send } from '../api'
-import { ACTIVE, REASONS, URGENCY, byId, haversineKm } from '../lib'
+import { ACTIVE, REASONS, URGENCY, byId, trip, tripLabel } from '../lib'
 
 /**
  * Shown to coordinators while a shelter has more blankets committed than it now needs.
@@ -18,7 +18,7 @@ export default function RerouteBanner({ board, recommendations, refresh, toast }
   const ranked = (from) => {
     const recs = recommendations[from.shelter_id] ||
       board.shelters.filter((t) => t.shelter_id !== from.shelter_id && t.open_need > 0)
-        .map((t) => ({ ...t, distance_km: Math.round(haversineKm(from, t) * 10) / 10 }))
+        .map((t) => ({ ...t, ...trip(board, from, t) }))
         .sort((a, b) => b.open_need - a.open_need || a.distance_km - b.distance_km)
     // Live open need from the latest board, not the stale snapshot.
     return recs.map((r) => ({ ...r, open_need: shelters[r.shelter_id]?.open_need ?? 0 }))
@@ -56,7 +56,7 @@ export default function RerouteBanner({ board, recommendations, refresh, toast }
                       <button className="btn btn-sm btn-primary" disabled={!!busy} style={{ '--u': URGENCY[target.urgency]?.color }}
                         onClick={() => act(c.claim_id + 'r', 'POST', `/claims/${c.claim_id}/reroute`, { new_shelter_id: target.shelter_id },
                           `Rerouted ${c.quantity} to ${target.shelter_id}.`)}>
-                        Reroute to {target.shelter_id} · needs {target.open_need} · {target.distance_km} km
+                        Reroute to {target.shelter_id} · needs {target.open_need} · {tripLabel(target)}
                       </button>
                     ) : (
                       <span className="muted">No shelter needs all {c.quantity}.</span>

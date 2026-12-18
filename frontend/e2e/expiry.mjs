@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 
 const BASE = process.argv[2] || 'http://127.0.0.1:5173'
 const users = JSON.parse(readFileSync(new URL('../../scripts/.demo-users.json', import.meta.url)))[process.env.STAGE || 'dev']
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] }) // software WebGL for the map
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage()
 await page.goto(BASE)
 await page.getByLabel('Username').fill('arjun')

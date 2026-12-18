@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { idToken } from '../auth'
 import { send } from '../api'
+import { tripLabel } from '../lib'
 
 const N = 5
 const QTY = 10
@@ -122,7 +123,7 @@ export default function ConcurrencyLab({ open, onClose, user, refresh }) {
           <div className="chips lab-alts">
             <span>Refused claims were offered:</span>
             {offered.map((h) => (
-              <span key={h.hub_id} className="chip chip-static">{h.hub_id} · {h.available_qty} on shelf · {h.distance_km} km</span>
+              <span key={h.hub_id} className="chip chip-static">{h.hub_id} · {h.available_qty} on shelf · {tripLabel(h)}</span>
             ))}
           </div>
         )}

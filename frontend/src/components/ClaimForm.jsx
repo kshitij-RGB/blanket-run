@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { send } from '../api'
-import { REASONS, URGENCY, URGENCY_ORDER, byId, suggestRun } from '../lib'
+import { REASONS, URGENCY, URGENCY_ORDER, byId, suggestRun, trip, tripLabel } from '../lib'
 
 const rank = (s) => URGENCY_ORDER.indexOf(s.urgency)
 
@@ -103,6 +103,7 @@ export default function ClaimForm({ board, refresh, toast }) {
       {hub && shelter && (
         <p className="claim-route">
           {hub.name} → <b style={{ color: URGENCY[shelter.urgency]?.color }}>{shelter.name}</b>
+          <span className="claim-trip"> · {tripLabel(trip(board, hub, shelter))}{trip(board, hub, shelter).distance_source === 'road' ? ' by road' : ''}</span>
         </p>
       )}
       <div className="claim-actions">
@@ -121,7 +122,7 @@ export default function ClaimForm({ board, refresh, toast }) {
               <span>Try another hub:</span>
               {refusal.alternate_hubs.map((h) => (
                 <button type="button" key={h.hub_id} className="chip" onClick={() => pickHub(h.hub_id)}>
-                  {h.hub_id} · {h.available_qty} on shelf · {h.distance_km} km
+                  {h.hub_id} · {h.available_qty} on shelf · {tripLabel(h)}
                 </button>
               ))}
             </div>
@@ -132,7 +133,7 @@ export default function ClaimForm({ board, refresh, toast }) {
               {refusal.alternate_shelters.map((s) => (
                 <button type="button" key={s.shelter_id} className="chip" style={{ '--u': URGENCY[s.urgency]?.color }}
                   onClick={() => pickShelter(s.shelter_id)}>
-                  {s.shelter_id} · {s.urgency} · needs {s.open_need}
+                  {s.shelter_id} · {s.urgency} · needs {s.open_need} · {tripLabel(s)}
                 </button>
               ))}
             </div>

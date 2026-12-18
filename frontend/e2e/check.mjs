@@ -18,7 +18,7 @@ const check = (label, ok, detail = '') => {
   if (!ok) problems.push(label)
 }
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] }) // software WebGL for the map
 
 async function session(username, viewport = { width: 1440, height: 960 }) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: viewport.width < 500 ? 2 : 1 })
