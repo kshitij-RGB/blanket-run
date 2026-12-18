@@ -14,8 +14,8 @@ import uuid
 import clock
 import db
 import expiry
+import routes
 import seed_data
-from geo import distance_km
 from web import ApiError
 
 LEASE_SECONDS = int(os.environ.get("LEASE_SECONDS", "90"))
@@ -110,21 +110,32 @@ def _shelter_release_item(shelter_id, qty):
 
 # ---------- alternatives ----------
 
+TRIP_KEYS = ("distance_km", "eta_min", "distance_source")
+
+
+def road_matrix():
+    return routes.matrix(db.scan(db.HUBS), db.scan(db.SHELTERS))
+
+
 def alternate_hubs(shelter, exclude_hub_id, qty):
+    """Hubs with stock, nearest by road to the shelter (straight line if routing is unavailable)."""
     hubs = [h for h in db.scan(db.HUBS) if h["hub_id"] != exclude_hub_id and h["available_qty"] > 0]
+    trips = road_matrix()
     for h in hubs:
-        h["distance_km"] = distance_km(h, shelter)
+        h.update(routes.trip(h, shelter, trips))
     hubs.sort(key=lambda h: (h["available_qty"] < qty, h["distance_km"], -h["available_qty"]))
-    return [{k: h[k] for k in ("hub_id", "name", "available_qty", "distance_km")} for h in hubs[:3]]
+    return [{k: h[k] for k in ("hub_id", "name", "available_qty", *TRIP_KEYS)} for h in hubs[:3]]
 
 
 def alternate_shelters(origin, exclude_shelter_id, by_urgency=True):
+    """Shelters still in need: most urgent, then biggest need, then nearest by road from `origin`."""
     shelters = [s for s in db.scan(db.SHELTERS) if s["shelter_id"] != exclude_shelter_id and s["open_need"] > 0]
+    trips = road_matrix()
     for s in shelters:
-        s["distance_km"] = distance_km(s, origin)
+        s.update(routes.trip(origin, s, trips))
     rank = (lambda s: URGENCY_RANK.get(s["urgency"], 9)) if by_urgency else (lambda s: 0)
     shelters.sort(key=lambda s: (rank(s), -s["open_need"], s["distance_km"]))
-    keys = ("shelter_id", "name", "urgency", "open_need", "distance_km")
+    keys = ("shelter_id", "name", "urgency", "open_need", *TRIP_KEYS)
     return [{k: s[k] for k in keys} for s in shelters[:3]]
 
 
@@ -401,9 +412,12 @@ def board(caller=None):
     if expire_overdue(claims):
         claims = db.scan(db.CLAIMS)
     claims.sort(key=lambda c: c["created_at"], reverse=True)
+    hubs = sorted(db.scan(db.HUBS), key=lambda h: h["hub_id"])
+    shelters = sorted(db.scan(db.SHELTERS), key=lambda s: s["shelter_id"])
     return 200, {
-        "hubs": sorted(db.scan(db.HUBS), key=lambda h: h["hub_id"]),
-        "shelters": sorted(db.scan(db.SHELTERS), key=lambda s: s["shelter_id"]),
+        "hubs": hubs,
+        "shelters": shelters,
+        "routes": routes.matrix(hubs, shelters),
         "claims": claims[:100],
         "lease_seconds": LEASE_SECONDS,
         "server_epoch": round(clock.now(), 3),

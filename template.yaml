@@ -13,6 +13,10 @@ Parameters:
   LeaseSeconds:
     Type: Number
     Default: 90
+  MapReferers:
+    Type: CommaDelimitedList
+    Default: "http://localhost:5173/*,http://127.0.0.1:5173/*"
+    Description: Pages allowed to use the public map API key (Amplify URL + localhost)
 
 Globals:
   Function:
@@ -156,6 +160,7 @@ Resources:
       Environment:
         Variables:
           EXPIRE_FUNCTION_ARN: !GetAtt ExpireClaimFunction.Arn
+          ROUTES_ENABLED: "true"
       Policies:
         - Statement:
             - Effect: Allow
@@ -174,6 +179,9 @@ Resources:
               Resource: !GetAtt SchedulerInvokeRole.Arn
               Condition:
                 StringEquals: {iam:PassedToService: scheduler.amazonaws.com}
+            - Effect: Allow  # road distance + ETA for recommendations (Amazon Location Routes)
+              Action: geo-routes:CalculateRouteMatrix
+              Resource: !Sub arn:${AWS::Partition}:geo-routes:${AWS::Region}::provider/default
       Events:
         Board: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/board", Method: GET}}
         CreateClaim: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/claims", Method: POST}}
@@ -358,6 +366,19 @@ Resources:
           Type: DynamoDB
           Properties: {Stream: !GetAtt ClaimsTable.StreamArn, StartingPosition: LATEST, BatchSize: 100, MaximumRetryAttempts: 2}
 
+  # ---------- map ----------
+  MapApiKey:
+    Type: AWS::Location::APIKey
+    Properties:
+      KeyName: !Sub blanket-run-${Stage}-map
+      Description: Public browser key for map tiles only (dark Monochrome style); routing stays server-side
+      ExpireTime: "2027-01-15T00:00:00Z"
+      Restrictions:
+        AllowActions: [geo-maps:GetTile]  # style, glyphs and sprites are free and need no key permission
+        AllowResources: [!Sub "arn:${AWS::Partition}:geo-maps:${AWS::Region}::provider/default"]
+        AllowReferers: !Ref MapReferers
+      Tags: [{Key: project, Value: blanket-run}]
+
   # ---------- observability ----------
   XRaySdkLayer:
     Type: AWS::Serverless::LayerVersion
@@ -457,5 +478,7 @@ Outputs:
     Value: !Ref ClaimExpiryScheduleGroup
   WebSocketUrl:
     Value: !Sub wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/live
+  MapKeyName:
+    Value: !Sub blanket-run-${Stage}-map
   DashboardUrl:
     Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/blanket-run-${Stage}
