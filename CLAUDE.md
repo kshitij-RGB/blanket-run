@@ -9,7 +9,11 @@ FRESH BUILD. Started after the 8 AM IST Dec 17 kickoff. Do NOT copy or read file
 - Repo history must match the event dates (Dec 17–20): commit small and often. Never read, copy or diff anything from `~/blanket-run`.
 
 ## Scope (cut on Dec 18, a day behind)
-- SKIP Tier 3 entirely and Amazon Location Service. Map stays a stylised SVG; recommendations use Haversine distance.
+- Order after Phase 6 (updated Dec 18 evening; supersedes the earlier Tier 3 / Location cut):
+  1. Phase 5a: AWS X-Ray tracing on all functions + CloudWatch dashboard in template.yaml (claims/min, 200 vs 409, TransactionConflict retries, cold starts, p95 latency) from EMF custom metrics. Deploy dev then prod; add Demo shots to docs/aws-usage.md.
+  2. Amazon Location Service upgrade: MapLibre + Location map style (API key restricted to the Amplify URL and localhost) and route calculator for road distance/ETA in recommendations, Haversine fallback. Check pricing/free tier and tell the user the expected cost BEFORE building.
+  3. Bedrock dispatch copilot ONLY if 1–2 are done by Dec 19 12:00 IST: concrete, data-grounded suggestions that the coordinator applies through the existing transactional routes.
+  - SKIP SNS.
 - WebSocket push (Tier 2) SHIPPED Dec 18 after Phase 4: DynamoDB Streams → BroadcastFunction → API Gateway WebSocket (doorbell only, no data); 30 s safety poll while live, 4 s polling fallback. Proof: `E2E_SCRIPT=live.mjs npm run e2e`.
 
 ## The problem
