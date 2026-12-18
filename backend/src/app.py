@@ -18,6 +18,7 @@ ROUTES = {
     "POST /hubs/{hub_id}/restock": lambda who, p, b: relief.restock(who, p["hub_id"], b),
     "PATCH /shelters/{shelter_id}": lambda who, p, b: relief.update_shelter(who, p["shelter_id"], b),
     "POST /admin/seed": lambda who, p, b: relief.seed(who),
+    "POST /copilot/suggest": lambda who, p, b: relief.copilot_suggest(who),
 }
 
 

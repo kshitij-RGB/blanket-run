@@ -157,6 +157,22 @@ label { display: grid; gap: .3rem; font-size: .8rem; color: var(--muted); text-t
 .lg-road { border-color: var(--road); }
 .lg-note { margin-left: auto; color: var(--dim); }
 
+/* ---------- dispatch copilot ---------- */
+.copilot-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.copilot-head h2 { margin: 0; }
+.copilot-note { color: var(--muted); font-size: .82rem; margin: .5rem 0 .8rem; }
+.copilot-empty { color: var(--muted); margin: 0; padding: .7rem .9rem; border: 1px dashed var(--line); border-radius: var(--radius); }
+.copilot-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.copilot-item { border: 1px solid var(--line); border-left: 4px solid var(--u, var(--accent)); border-radius: var(--radius); padding: .7rem .9rem; background: var(--panel-2); }
+.copilot-move { margin: 0; }
+.copilot-move .u { color: var(--u); }
+.copilot-trip { color: var(--muted); font-family: var(--font-mono); font-size: .85rem; }
+.copilot-reason { margin: .35rem 0 .55rem; color: var(--text); font-style: italic; font-size: .9rem; }
+.copilot-actions { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
+.copilot-ok { color: var(--ok); font-size: .82rem; }
+.copilot-err { color: var(--danger); font-size: .82rem; }
+.copilot-meta { color: var(--dim); font-size: .75rem; margin: .6rem 0 0; font-family: var(--font-mono); }
+
 /* ---------- explainer ---------- */
 .explainer ol { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
 .explainer li { counter-increment: step; color: var(--muted); font-size: .9rem; position: relative; padding-top: 2.1rem; }

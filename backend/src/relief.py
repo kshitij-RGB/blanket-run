@@ -12,6 +12,7 @@ import os
 import uuid
 
 import clock
+import copilot
 import db
 import expiry
 import routes
@@ -418,7 +419,21 @@ def board(caller=None):
         "hubs": hubs,
         "shelters": shelters,
         "routes": routes.matrix(hubs, shelters),
+        "copilot": copilot.ENABLED,
         "claims": claims[:100],
         "lease_seconds": LEASE_SECONDS,
         "server_epoch": round(clock.now(), 3),
     }
+
+
+# ---------- dispatch copilot ----------
+
+def copilot_suggest(caller):
+    """Coordinator-only. Off (404) unless the stack's CopilotEnabled flag is on."""
+    if not copilot.ENABLED:
+        raise ApiError(404, "NOT_FOUND", "Copilot is not enabled")
+    caller.require_coordinator()
+    claims = db.scan(db.CLAIMS)
+    if expire_overdue(claims):
+        claims = db.scan(db.CLAIMS)
+    return 200, copilot.suggest(db.scan(db.HUBS), db.scan(db.SHELTERS), claims)

@@ -16,14 +16,14 @@ resolve_s3 = true
 s3_prefix = "blanket-run-dev"
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = false
-parameter_overrides = "Stage=dev"
+parameter_overrides = "Stage=dev CopilotEnabled=true"
 tags = "project=blanket-run stage=dev"
 
 [dev.sync.parameters]
 stack_name = "blanket-run-dev"
 region = "ap-south-1"
 capabilities = "CAPABILITY_IAM"
-parameter_overrides = "Stage=dev"
+parameter_overrides = "Stage=dev CopilotEnabled=true"
 tags = "project=blanket-run stage=dev"
 
 [prod.deploy.parameters]

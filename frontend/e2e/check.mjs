@@ -18,11 +18,24 @@ const check = (label, ok, detail = '') => {
   if (!ok) problems.push(label)
 }
 
+// Diagnostics: how long each login takes to show a ready map, and what to dump if a step crashes.
+const mapReady = []
+const pages = []
+process.on('uncaughtException', async (err) => {
+  console.log(results.join('\n'))
+  console.log(`\nCRASH after "${results.at(-1) || 'start'}": ${String(err.message).split('\n')[0]}`)
+  console.log('map ready (ms):', JSON.stringify(mapReady))
+  for (const [i, pg] of pages.entries()) await pg.screenshot({ path: `${SHOTS}crash-${i}.png`, fullPage: true }).catch(() => {})
+  console.log(`screenshots: ${SHOTS}crash-*.png`)
+  process.exit(1)
+})
+
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] }) // software WebGL for the map
 
 async function session(username, viewport = { width: 1440, height: 960 }) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: viewport.width < 500 ? 2 : 1 })
   const page = await ctx.newPage()
+  pages.push(page)
   // Expected refusals (409 contention, 403 role check) are logged by the browser as resource errors.
   const expected = /status of (409|403) \(\)|net::ERR_FAILED/
   page.on('console', (m) => m.type() === 'error' && !expected.test(m.text()) && problems.push(`console[${username}]: ${m.text()}`))
@@ -34,10 +47,12 @@ async function session(username, viewport = { width: 1440, height: 960 }) {
     problems.push(`requestfailed[${username}]: ${r.url()} ${err}`)
   })
   await page.goto(BASE)
+  const t0 = Date.now()
   await page.getByLabel('Username').fill(username)
   await page.getByLabel('Password').fill(users[username].password)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.locator('.map svg').waitFor({ timeout: 20000 })
+  mapReady.push([username, Date.now() - t0, (await page.locator('.map-live').count()) ? 'live' : 'schematic'])
   return page
 }
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true })
@@ -186,6 +201,7 @@ for (const [name, who] of [['10-mobile-volunteer', 'farah'], ['11-mobile-coordin
 
 await browser.close()
 console.log(results.join('\n'))
+console.log('\nmap ready (ms):', JSON.stringify(mapReady))
 const extra = problems.filter((p) => !results.some((r) => r.includes(p)))
 if (extra.length) console.log('\nproblems:\n' + extra.join('\n'))
 console.log(problems.length ? `\nFAIL (${problems.length})` : '\nPASS')

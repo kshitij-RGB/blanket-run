@@ -13,6 +13,15 @@ Parameters:
   LeaseSeconds:
     Type: Number
     Default: 90
+  CopilotEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Feature flag for the Bedrock dispatch copilot (off = route returns 404 and the UI hides it)
+  CopilotModelId:
+    Type: String
+    Default: apac.amazon.nova-lite-v1:0
+    Description: Bedrock cross-region inference profile for the copilot
   MapReferers:
     Type: CommaDelimitedList
     Default: "http://localhost:5173/*,http://127.0.0.1:5173/*"
@@ -161,6 +170,8 @@ Resources:
         Variables:
           EXPIRE_FUNCTION_ARN: !GetAtt ExpireClaimFunction.Arn
           ROUTES_ENABLED: "true"
+          COPILOT_ENABLED: !Ref CopilotEnabled
+          COPILOT_MODEL_ID: !Ref CopilotModelId
       Policies:
         - Statement:
             - Effect: Allow
@@ -179,6 +190,11 @@ Resources:
               Resource: !GetAtt SchedulerInvokeRole.Arn
               Condition:
                 StringEquals: {iam:PassedToService: scheduler.amazonaws.com}
+            - Effect: Allow  # dispatch copilot: Nova via the APAC cross-region inference profile
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${CopilotModelId}
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0
             - Effect: Allow  # road distance + ETA for recommendations (Amazon Location Routes)
               Action: geo-routes:CalculateRouteMatrix
               Resource: !Sub arn:${AWS::Partition}:geo-routes:${AWS::Region}::provider/default
@@ -190,6 +206,7 @@ Resources:
         Restock: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/hubs/{hub_id}/restock", Method: POST}}
         UpdateShelter: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/shelters/{shelter_id}", Method: PATCH}}
         Seed: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/admin/seed", Method: POST}}
+        CopilotSuggest: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/copilot/suggest", Method: POST}}
 
   # ---------- lease expiry ----------
   ClaimExpiryScheduleGroup:

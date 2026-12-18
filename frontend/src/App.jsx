@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { currentUser, logout } from './auth'
 import ClaimForm from './components/ClaimForm'
+import CopilotPanel from './components/CopilotPanel'
 import ConcurrencyLab from './components/ConcurrencyLab'
 import CoordinatorPanel from './components/CoordinatorPanel'
 import Explainer from './components/Explainer'
@@ -71,7 +72,10 @@ function Board({ user, onLogout }) {
             {!user.isCoordinator && <ClaimForm board={board} refresh={refresh} toast={toast} />}
             <Ledger board={board} user={user} now={now} refresh={refresh} toast={toast} />
             {user.isCoordinator ? (
-              <CoordinatorPanel board={board} refresh={refresh} toast={toast} onShelterResult={onShelterResult} />
+              <>
+                {board.copilot && <CopilotPanel refresh={refresh} toast={toast} />}
+                <CoordinatorPanel board={board} refresh={refresh} toast={toast} onShelterResult={onShelterResult} />
+              </>
             ) : (
               <LockedTools refresh={refresh} />
             )}
