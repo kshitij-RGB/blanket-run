@@ -1,0 +1,74 @@
+import { useCallback, useEffect, useState } from 'react'
+import { currentUser, logout } from './auth'
+import ClaimForm from './components/ClaimForm'
+import ConcurrencyLab from './components/ConcurrencyLab'
+import CoordinatorPanel from './components/CoordinatorPanel'
+import Explainer from './components/Explainer'
+import Header from './components/Header'
+import Ledger from './components/Ledger'
+import LockedTools from './components/LockedTools'
+import Login from './components/Login'
+import RerouteBanner from './components/RerouteBanner'
+import SupplyMap from './components/SupplyMap'
+import Toasts from './components/Toasts'
+import { ACTIVE } from './lib'
+import { useBoard, useNow } from './useBoard'
+import { useToasts } from './useToasts'
+
+export default function App() {
+  const [user, setUser] = useState(undefined) // undefined while checking the stored session
+  useEffect(() => {
+    currentUser().then(setUser)
+  }, [])
+
+  if (user === undefined) return <div className="boot">Blanket Run</div>
+  if (!user) return <Login onLogin={setUser} />
+  return <Board user={user} onLogout={async () => { await logout(); setUser(null) }} />
+}
+
+function Board({ user, onLogout }) {
+  const { board, error, lastOk, refresh } = useBoard(true)
+  const { toasts, push } = useToasts()
+  const now = useNow(250)
+  const [labOpen, setLabOpen] = useState(false)
+  const [recommendations, setRecommendations] = useState({})
+  const closeLab = useCallback(() => setLabOpen(false), [])
+
+  useEffect(() => {
+    if (error?.status === 401) onLogout()
+  }, [error, onLogout])
+
+  const onShelterResult = (d) => {
+    if (d.reroute_required) setRecommendations((r) => ({ ...r, [d.shelter.shelter_id]: d.recommended_shelters }))
+  }
+
+  return (
+    <div className="app">
+      <Header user={user} board={board} lastOk={lastOk} error={error} now={now} onLab={() => setLabOpen(true)} onLogout={onLogout} />
+      {!board ? (
+        <main className="loading">{error ? `Cannot reach the API: ${error.message}` : 'Loading board…'}</main>
+      ) : (
+        <main className="layout">
+          {user.isCoordinator && (
+            <RerouteBanner board={board} recommendations={recommendations} refresh={refresh} toast={push} />
+          )}
+          <div className="col-map">
+            <SupplyMap hubs={board.hubs} shelters={board.shelters} claims={board.claims.filter((c) => ACTIVE.includes(c.status))} />
+            <Explainer />
+          </div>
+          <div className="col-side">
+            {!user.isCoordinator && <ClaimForm board={board} refresh={refresh} toast={push} />}
+            <Ledger board={board} user={user} now={now} refresh={refresh} toast={push} />
+            {user.isCoordinator ? (
+              <CoordinatorPanel board={board} refresh={refresh} toast={push} onShelterResult={onShelterResult} />
+            ) : (
+              <LockedTools refresh={refresh} />
+            )}
+          </div>
+        </main>
+      )}
+      <ConcurrencyLab open={labOpen} onClose={closeLab} user={user} refresh={refresh} />
+      <Toasts toasts={toasts} />
+    </div>
+  )
+}

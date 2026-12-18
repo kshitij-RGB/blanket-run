@@ -1,0 +1,145 @@
+import { useMemo } from 'react'
+import { URGENCY, URGENCY_ORDER } from '../lib'
+
+const W = 1000
+const H = 600
+const PAD = 0.014 // degrees around the points
+
+// Schematic Hyderabad context (approximate, for orientation only).
+const MUSI = [
+  [17.3706, 78.43], [17.3716, 78.445], [17.3745, 78.458], [17.372, 78.47], [17.3742, 78.4795],
+  [17.3785, 78.4862], [17.3802, 78.4935], [17.3832, 78.505], [17.3795, 78.518], [17.383, 78.53],
+]
+const LAKE = { lat: 17.4239, lng: 78.4738, rLat: 0.009, rLng: 0.0085 }
+// Label side per node so neighbouring markers don't collide (seed layout); default below.
+const LABEL_SIDE = { 'H-1': 'left', 'H-2': 'left', 'H-3': 'right', 'S-1': 'left', 'S-2': 'right', 'S-3': 'right' }
+
+function useProjection(points) {
+  return useMemo(() => {
+    if (!points.length) return null
+    const lats = points.map((p) => p.lat)
+    const lngs = points.map((p) => p.lng)
+    let [lat0, lat1] = [Math.min(...lats) - PAD, Math.max(...lats) + PAD]
+    let [lng0, lng1] = [Math.min(...lngs) - PAD, Math.max(...lngs) + PAD]
+    const k = Math.cos((((lat0 + lat1) / 2) * Math.PI) / 180) // shrink longitude to keep shapes true
+    // Expand the shorter side so the box matches the W:H aspect.
+    const spanX = (lng1 - lng0) * k
+    const spanY = lat1 - lat0
+    if (spanX / spanY < W / H) {
+      const extra = ((spanY * W) / H - spanX) / k / 2
+      lng0 -= extra
+      lng1 += extra
+    } else {
+      const extra = ((spanX * H) / W - spanY) / 2
+      lat0 -= extra
+      lat1 += extra
+    }
+    const sx = W / ((lng1 - lng0) * k)
+    const sy = H / (lat1 - lat0)
+    return { x: (lng) => (lng - lng0) * k * sx, y: (lat) => (lat1 - lat) * sy, sx: sx * k, sy }
+  }, [points])
+}
+
+export default function SupplyMap({ hubs, shelters, claims }) {
+  const proj = useProjection(useMemo(() => [...hubs, ...shelters], [hubs, shelters]))
+  if (!proj) return <div className="map-empty">Board is empty. A coordinator can reset the demo board.</div>
+  const at = (p) => [proj.x(p.lng), proj.y(p.lat)]
+  const hubById = Object.fromEntries(hubs.map((h) => [h.hub_id, h]))
+  const shelterById = Object.fromEntries(shelters.map((s) => [s.shelter_id, s]))
+
+  // Several claims on the same hub->shelter pair are fanned out side by side.
+  const lines = []
+  const pairs = {}
+  for (const c of claims) (pairs[`${c.hub_id}>${c.shelter_id}`] ||= []).push(c)
+  for (const group of Object.values(pairs)) {
+    group.forEach((c, i) => {
+      const h = hubById[c.hub_id]
+      const s = shelterById[c.shelter_id]
+      if (!h || !s) return
+      const [x1, y1] = at(h)
+      const [x2, y2] = at(s)
+      const len = Math.hypot(x2 - x1, y2 - y1) || 1
+      const off = (i - (group.length - 1) / 2) * 9
+      const [nx, ny] = [(-(y2 - y1) / len) * off, ((x2 - x1) / len) * off]
+      lines.push({ c, x1: x1 + nx, y1: y1 + ny, x2: x2 + nx, y2: y2 + ny })
+    })
+  }
+
+  const river = MUSI.map(([lat, lng]) => at({ lat, lng }).join(',')).join(' ')
+  const [lx, ly] = at(LAKE)
+
+  return (
+    <figure className="map">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Supply lines between hubs and shelters">
+        <defs>
+          <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
+            <path d="M 50 0 L 0 0 0 50" className="map-grid" />
+          </pattern>
+        </defs>
+        <rect width={W} height={H} fill="url(#grid)" />
+        <polyline points={river} className="map-river" />
+        <text {...labelAt(at({ lat: 17.3712, lng: 78.4405 }))} className="map-context">Musi River</text>
+        <ellipse cx={lx} cy={ly} rx={LAKE.rLng * proj.sx} ry={LAKE.rLat * proj.sy} className="map-lake" />
+        <text x={lx} y={ly + 4} textAnchor="middle" className="map-context">Hussain Sagar</text>
+
+        {lines.map(({ c, x1, y1, x2, y2 }) => (
+          <g key={c.claim_id} className={`run run-${c.status === 'IN_TRANSIT' ? 'road' : 'leased'}`}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} />
+            <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 6} textAnchor="middle" className="run-qty">{c.quantity}</text>
+          </g>
+        ))}
+
+        {shelters.map((s) => {
+          const [x, y] = at(s)
+          const pulse = s.urgency === 'CRITICAL' && s.open_need > 0
+          return (
+            <g key={s.shelter_id} className="node shelter" style={{ '--u': URGENCY[s.urgency]?.color }}>
+              {pulse && <circle cx={x} cy={y} r="26" className="pulse" />}
+              <circle cx={x} cy={y} r="22" className="shelter-dot" />
+              <text x={x} y={y + 6} textAnchor="middle" className="node-num">{s.open_need}</text>
+              <NodeLabel x={x} y={y} side={LABEL_SIDE[s.shelter_id]} title={`${s.shelter_id} ${s.name}`}
+                sub={`needs ${s.open_need} more · ${s.delivered_qty} delivered`} />
+            </g>
+          )
+        })}
+        {hubs.map((h) => {
+          const [x, y] = at(h)
+          return (
+            <g key={h.hub_id} className={`node hub ${h.available_qty === 0 ? 'hub-empty' : ''}`}>
+              <rect x={x - 20} y={y - 20} width="40" height="40" rx="6" className="hub-box" />
+              <text x={x} y={y + 6} textAnchor="middle" className="node-num">{h.available_qty}</text>
+              <NodeLabel x={x} y={y} side={LABEL_SIDE[h.hub_id]} title={`${h.hub_id} ${h.name}`} sub={`${h.available_qty} on shelf`} />
+            </g>
+          )
+        })}
+      </svg>
+      <figcaption className="legend">
+        {URGENCY_ORDER.map((u) => (
+          <span key={u}><i className="lg-dot" style={{ background: URGENCY[u].color }} />{URGENCY[u].label}</span>
+        ))}
+        <span><i className="lg-hub" />Hub (stock)</span>
+        <span><i className="lg-line lg-leased" />Leased</span>
+        <span><i className="lg-line lg-road" />In transit</span>
+        <span className="lg-note">Schematic · numbers in shelters = open need</span>
+      </figcaption>
+    </figure>
+  )
+}
+
+function labelAt([x, y]) {
+  return { x, y }
+}
+
+function NodeLabel({ x, y, side = 'below', title, sub }) {
+  const pos = {
+    left: { x: x - 30, y: y - 2, anchor: 'end' },
+    right: { x: x + 30, y: y - 2, anchor: 'start' },
+    below: { x, y: y + 40, anchor: 'middle' },
+  }[side]
+  return (
+    <text x={pos.x} y={pos.y} textAnchor={pos.anchor} className="node-label">
+      <tspan>{title}</tspan>
+      <tspan x={pos.x} dy="17" className="node-sub">{sub}</tspan>
+    </text>
+  )
+}
