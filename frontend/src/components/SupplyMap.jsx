@@ -61,7 +61,9 @@ export default function SupplyMap({ hubs, shelters, claims }) {
       const len = Math.hypot(x2 - x1, y2 - y1) || 1
       const off = (i - (group.length - 1) / 2) * 9
       const [nx, ny] = [(-(y2 - y1) / len) * off, ((x2 - x1) / len) * off]
-      lines.push({ c, x1: x1 + nx, y1: y1 + ny, x2: x2 + nx, y2: y2 + ny })
+      // Spread quantity labels along the line so parallel runs don't stack their numbers.
+      const t = 0.5 + (i - (group.length - 1) / 2) * 0.16
+      lines.push({ c, t, x1: x1 + nx, y1: y1 + ny, x2: x2 + nx, y2: y2 + ny })
     })
   }
 
@@ -82,10 +84,10 @@ export default function SupplyMap({ hubs, shelters, claims }) {
         <ellipse cx={lx} cy={ly} rx={LAKE.rLng * proj.sx} ry={LAKE.rLat * proj.sy} className="map-lake" />
         <text x={lx} y={ly + 4} textAnchor="middle" className="map-context">Hussain Sagar</text>
 
-        {lines.map(({ c, x1, y1, x2, y2 }) => (
+        {lines.map(({ c, t, x1, y1, x2, y2 }) => (
           <g key={c.claim_id} className={`run run-${c.status === 'IN_TRANSIT' ? 'road' : 'leased'}`}>
             <line x1={x1} y1={y1} x2={x2} y2={y2} />
-            <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 6} textAnchor="middle" className="run-qty">{c.quantity}</text>
+            <text x={x1 + (x2 - x1) * t} y={y1 + (y2 - y1) * t - 6} textAnchor="middle" className="run-qty">{c.quantity}</text>
           </g>
         ))}
 
@@ -97,7 +99,7 @@ export default function SupplyMap({ hubs, shelters, claims }) {
               {pulse && <circle cx={x} cy={y} r="26" className="pulse" />}
               <circle cx={x} cy={y} r="22" className="shelter-dot" />
               <text x={x} y={y + 6} textAnchor="middle" className="node-num">{s.open_need}</text>
-              <NodeLabel x={x} y={y} side={LABEL_SIDE[s.shelter_id]} title={`${s.shelter_id} ${s.name}`}
+              <NodeLabel x={x} y={y} side={LABEL_SIDE[s.shelter_id]} id={s.shelter_id} name={s.name}
                 sub={`needs ${s.open_need} more · ${s.delivered_qty} delivered`} />
             </g>
           )
@@ -108,7 +110,7 @@ export default function SupplyMap({ hubs, shelters, claims }) {
             <g key={h.hub_id} className={`node hub ${h.available_qty === 0 ? 'hub-empty' : ''}`}>
               <rect x={x - 20} y={y - 20} width="40" height="40" rx="6" className="hub-box" />
               <text x={x} y={y + 6} textAnchor="middle" className="node-num">{h.available_qty}</text>
-              <NodeLabel x={x} y={y} side={LABEL_SIDE[h.hub_id]} title={`${h.hub_id} ${h.name}`} sub={`${h.available_qty} on shelf`} />
+              <NodeLabel x={x} y={y} side={LABEL_SIDE[h.hub_id]} id={h.hub_id} name={h.name} sub={`${h.available_qty} on shelf`} />
             </g>
           )
         })}
@@ -130,7 +132,7 @@ function labelAt([x, y]) {
   return { x, y }
 }
 
-function NodeLabel({ x, y, side = 'below', title, sub }) {
+function NodeLabel({ x, y, side = 'below', id, name, sub }) {
   const pos = {
     left: { x: x - 30, y: y - 2, anchor: 'end' },
     right: { x: x + 30, y: y - 2, anchor: 'start' },
@@ -138,7 +140,8 @@ function NodeLabel({ x, y, side = 'below', title, sub }) {
   }[side]
   return (
     <text x={pos.x} y={pos.y} textAnchor={pos.anchor} className="node-label">
-      <tspan>{title}</tspan>
+      <tspan>{id}</tspan>
+      <tspan className="node-name"> {name}</tspan>
       <tspan x={pos.x} dy="17" className="node-sub">{sub}</tspan>
     </text>
   )

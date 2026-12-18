@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "e2e:setup": "playwright install chromium && e2e/setup-libs.sh",
+    "e2e": "e2e/run-e2e.sh"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.3.1",
@@ -22,6 +24,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "oxlint": "^1.97.0",
+    "playwright": "^1.66.1",
     "vite": "^8.4.3"
   }
 }
