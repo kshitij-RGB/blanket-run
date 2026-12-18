@@ -1,0 +1,237 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run - real-time winter relief logistics without double-claims
+
+Parameters:
+  Stage:
+    Type: String
+    AllowedValues: [dev, prod]
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: "*"
+    Description: CORS origins for the HTTP API (Amplify URL + localhost in practice)
+  LeaseSeconds:
+    Type: Number
+    Default: 90
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Architectures: [arm64]
+    CodeUri: backend/src/
+    MemorySize: 512
+    Timeout: 15
+    Environment:
+      Variables:
+        HUBS_TABLE: !Ref HubsTable
+        SHELTERS_TABLE: !Ref SheltersTable
+        CLAIMS_TABLE: !Ref ClaimsTable
+        LEASE_SECONDS: !Ref LeaseSeconds
+        SCHEDULE_GROUP: !Ref ClaimExpiryScheduleGroup
+        SCHEDULER_ROLE_ARN: !GetAtt SchedulerInvokeRole.Arn
+
+Resources:
+  # ---------- data ----------
+  HubsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Stage}-hubs
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: hub_id, AttributeType: S}]
+      KeySchema: [{AttributeName: hub_id, KeyType: HASH}]
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  SheltersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Stage}-shelters
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: shelter_id, AttributeType: S}]
+      KeySchema: [{AttributeName: shelter_id, KeyType: HASH}]
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  ClaimsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Stage}-claims
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: claim_id, AttributeType: S}
+        - {AttributeName: shelter_id, AttributeType: S}
+        - {AttributeName: status, AttributeType: S}
+      KeySchema: [{AttributeName: claim_id, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: ShelterStatusIndex
+          KeySchema:
+            - {AttributeName: shelter_id, KeyType: HASH}
+            - {AttributeName: status, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  # ---------- auth ----------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub blanket-run-${Stage}
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      UsernameConfiguration: {CaseSensitive: false}
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      UserPoolTags: {project: blanket-run}
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub blanket-run-${Stage}-web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      IdTokenValidity: 12
+      AccessTokenValidity: 12
+      RefreshTokenValidity: 7
+      TokenValidityUnits: {IdToken: hours, AccessToken: hours, RefreshToken: days}
+
+  CoordinatorsGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: coordinators
+      Description: Restock hubs, edit shelter need, reroute claims, reset the demo board
+      UserPoolId: !Ref UserPool
+
+  VolunteersGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: volunteers
+      Description: Claim blankets and run deliveries
+      UserPoolId: !Ref UserPool
+
+  # ---------- API ----------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: !Sub Blanket Run ${Stage} API
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowHeaders: [authorization, content-type]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience: [!Ref UserPoolClient]
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-${Stage}-api
+      RetentionInDays: 14
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub blanket-run-${Stage}-api
+      Description: HTTP API router - transactional claims, transitions, reroute, restock, board
+      Handler: app.handler
+      LoggingConfig: {LogGroup: !Ref ApiLogGroup}
+      Environment:
+        Variables:
+          EXPIRE_FUNCTION_ARN: !GetAtt ExpireClaimFunction.Arn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem,
+                       dynamodb:ConditionCheckItem, dynamodb:BatchWriteItem, dynamodb:Scan, dynamodb:Query]
+              Resource:
+                - !GetAtt HubsTable.Arn
+                - !GetAtt SheltersTable.Arn
+                - !GetAtt ClaimsTable.Arn
+                - !Sub ${ClaimsTable.Arn}/index/ShelterStatusIndex
+            - Effect: Allow
+              Action: [scheduler:CreateSchedule, scheduler:DeleteSchedule]
+              Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${ClaimExpiryScheduleGroup}/*
+            - Effect: Allow
+              Action: iam:PassRole
+              Resource: !GetAtt SchedulerInvokeRole.Arn
+              Condition:
+                StringEquals: {iam:PassedToService: scheduler.amazonaws.com}
+      Events:
+        Board: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/board", Method: GET}}
+        CreateClaim: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/claims", Method: POST}}
+        ClaimStatus: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/claims/{claim_id}/status", Method: PATCH}}
+        Reroute: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/claims/{claim_id}/reroute", Method: POST}}
+        Restock: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/hubs/{hub_id}/restock", Method: POST}}
+        UpdateShelter: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/shelters/{shelter_id}", Method: PATCH}}
+        Seed: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: "/admin/seed", Method: POST}}
+
+  # ---------- lease expiry ----------
+  ClaimExpiryScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub blanket-run-${Stage}
+
+  ExpireLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-${Stage}-expire-claim
+      RetentionInDays: 14
+
+  ExpireClaimFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub blanket-run-${Stage}-expire-claim
+      Description: Invoked by a one-time EventBridge Scheduler schedule when a 90 s claim lease ends
+      Handler: expire_handler.handler
+      LoggingConfig: {LogGroup: !Ref ExpireLogGroup}
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
+              Resource:
+                - !GetAtt HubsTable.Arn
+                - !GetAtt SheltersTable.Arn
+                - !GetAtt ClaimsTable.Arn
+
+  SchedulerInvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: invoke-expire-claim
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:blanket-run-${Stage}-expire-claim*
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  Region:
+    Value: !Ref AWS::Region
+  ScheduleGroup:
+    Value: !Ref ClaimExpiryScheduleGroup

@@ -1,0 +1,37 @@
+version = 0.1
+
+[default.global.parameters]
+region = "ap-south-1"
+
+[default.build.parameters]
+cached = true
+
+[default.validate.parameters]
+lint = true
+
+[dev.deploy.parameters]
+stack_name = "blanket-run-dev"
+region = "ap-south-1"
+resolve_s3 = true
+s3_prefix = "blanket-run-dev"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+parameter_overrides = "Stage=dev"
+tags = "project=blanket-run stage=dev"
+
+[dev.sync.parameters]
+stack_name = "blanket-run-dev"
+region = "ap-south-1"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Stage=dev"
+tags = "project=blanket-run stage=dev"
+
+[prod.deploy.parameters]
+stack_name = "blanket-run"
+region = "ap-south-1"
+resolve_s3 = true
+s3_prefix = "blanket-run"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+parameter_overrides = "Stage=prod"
+tags = "project=blanket-run stage=prod"
