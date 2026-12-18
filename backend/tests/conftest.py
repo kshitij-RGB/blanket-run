@@ -18,6 +18,8 @@ os.environ.update(
     SCHEDULE_GROUP="blanket-run-test",
     EXPIRE_FUNCTION_ARN="arn:aws:lambda:ap-south-1:123456789012:function:expire",
     SCHEDULER_ROLE_ARN="arn:aws:iam::123456789012:role/scheduler",
+    CONNECTIONS_TABLE="Connections",
+    WS_ENDPOINT="https://example.execute-api.ap-south-1.amazonaws.com/live",
 )
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 

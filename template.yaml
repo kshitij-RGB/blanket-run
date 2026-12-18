@@ -29,6 +29,7 @@ Globals:
         LEASE_SECONDS: !Ref LeaseSeconds
         SCHEDULE_GROUP: !Ref ClaimExpiryScheduleGroup
         SCHEDULER_ROLE_ARN: !GetAtt SchedulerInvokeRole.Arn
+        CONNECTIONS_TABLE: !Ref ConnectionsTable
 
 Resources:
   # ---------- data ----------
@@ -36,6 +37,7 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub blanket-run-${Stage}-hubs
+      StreamSpecification: {StreamViewType: KEYS_ONLY}
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions: [{AttributeName: hub_id, AttributeType: S}]
       KeySchema: [{AttributeName: hub_id, KeyType: HASH}]
@@ -45,6 +47,7 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub blanket-run-${Stage}-shelters
+      StreamSpecification: {StreamViewType: KEYS_ONLY}
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions: [{AttributeName: shelter_id, AttributeType: S}]
       KeySchema: [{AttributeName: shelter_id, KeyType: HASH}]
@@ -54,6 +57,7 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub blanket-run-${Stage}-claims
+      StreamSpecification: {StreamViewType: KEYS_ONLY}
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - {AttributeName: claim_id, AttributeType: S}
@@ -224,6 +228,133 @@ Resources:
                 Action: lambda:InvokeFunction
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:blanket-run-${Stage}-expire-claim*
 
+  # ---------- live push (WebSocket doorbell) ----------
+  ConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub blanket-run-${Stage}-connections
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: connection_id, AttributeType: S}]
+      KeySchema: [{AttributeName: connection_id, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
+
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub blanket-run-${Stage}-live
+      Description: Pushes "board changed" notices; clients re-fetch GET /board with their Cognito token
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.action
+
+  WebSocketIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WebSocketFunction.Arn}/invocations
+
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $connect
+      AuthorizationType: NONE
+      Target: !Sub integrations/${WebSocketIntegration}
+
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $disconnect
+      Target: !Sub integrations/${WebSocketIntegration}
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $default
+      Target: !Sub integrations/${WebSocketIntegration}
+
+  WebSocketDeployment:
+    Type: AWS::ApiGatewayV2::Deployment
+    DependsOn: [ConnectRoute, DisconnectRoute, DefaultRoute]
+    Properties:
+      ApiId: !Ref WebSocketApi
+
+  WebSocketStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref WebSocketApi
+      StageName: live
+      DeploymentId: !Ref WebSocketDeployment
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 20
+
+  WebSocketLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-${Stage}-ws
+      RetentionInDays: 14
+
+  WebSocketFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub blanket-run-${Stage}-ws
+      Description: WebSocket $connect/$disconnect/$default - tracks open sockets
+      Handler: ws_handler.handler
+      MemorySize: 256
+      LoggingConfig: {LogGroup: !Ref WebSocketLogGroup}
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:DeleteItem]
+              Resource: !GetAtt ConnectionsTable.Arn
+
+  WebSocketInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WebSocketFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*
+
+  BroadcastLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-${Stage}-broadcast
+      RetentionInDays: 14
+
+  BroadcastFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub blanket-run-${Stage}-broadcast
+      Description: DynamoDB Streams -> push "board_changed" to every open WebSocket
+      Handler: broadcast.handler
+      MemorySize: 256
+      LoggingConfig: {LogGroup: !Ref BroadcastLogGroup}
+      Environment:
+        Variables:
+          WS_ENDPOINT: !Sub https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/live
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Scan, dynamodb:DeleteItem]
+              Resource: !GetAtt ConnectionsTable.Arn
+            - Effect: Allow
+              Action: execute-api:ManageConnections
+              Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/live/POST/@connections/*
+      Events:
+        HubsStream:
+          Type: DynamoDB
+          Properties: {Stream: !GetAtt HubsTable.StreamArn, StartingPosition: LATEST, BatchSize: 100, MaximumRetryAttempts: 2}
+        SheltersStream:
+          Type: DynamoDB
+          Properties: {Stream: !GetAtt SheltersTable.StreamArn, StartingPosition: LATEST, BatchSize: 100, MaximumRetryAttempts: 2}
+        ClaimsStream:
+          Type: DynamoDB
+          Properties: {Stream: !GetAtt ClaimsTable.StreamArn, StartingPosition: LATEST, BatchSize: 100, MaximumRetryAttempts: 2}
+
 Outputs:
   ApiUrl:
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
@@ -235,3 +366,5 @@ Outputs:
     Value: !Ref AWS::Region
   ScheduleGroup:
     Value: !Ref ClaimExpiryScheduleGroup
+  WebSocketUrl:
+    Value: !Sub wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/live

@@ -115,7 +115,7 @@ def main():
             if item["status"] != "CLAIMED":
                 break
             time.sleep(5)
-        late = time.time() - c["expires_at"]
+        late = item.get("updated_at", 0) - c["expires_at"]  # server clock on both sides
         check(f"claim EXPIRED by Scheduler ({late:.0f} s after lease end)", item.get("status") == "EXPIRED", item)
         check("one-time schedule removed after it fired", not schedule_exists(c["schedule_name"]))
         hubs, _ = board()
