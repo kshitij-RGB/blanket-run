@@ -26,6 +26,7 @@ The demo is seeded with three hubs and three night shelters in Hyderabad.
 | **Live board** | **DynamoDB Streams → Lambda → API Gateway WebSocket** push "board changed" to every window (0.2–0.8 s measured). If the socket drops, the app falls back to 4 s polling. |
 | **Roles** | **Cognito** groups. Volunteers can press coordinator buttons and see the API refuse them (**403**); hiding buttons isn't security. |
 | **Reroute** | Lower a shelter's need below what's committed and the coordinator gets a banner with one-click reroute to the shelter that needs it most. |
+| **Real map, road ETAs** | A dark Hyderabad street map from **Amazon Location Service** (MapLibre) with hubs, shelters and live claim lines. Suggested hubs, 409 alternatives and reroute targets show **road distance and drive time** (e.g. "H-3 · 2.8 km · 15 min"), falling back to straight-line distance if routing is unavailable. |
 | **Concurrency Lab** | In-app proof: resets the board, fires 5 parallel claims for 10 blankets from a hub holding 20, shows 2 × 200 / 3 × 409, stock 20 → 10 → 0, per-request retries and cold starts. |
 
 ## Architecture
@@ -47,6 +48,8 @@ flowchart LR
   WS -. "doorbell" .-> UI
   WS --> WSF[Lambda: ws] --> CONN[(DynamoDB<br/>connections, TTL)]
   API & EXP & BC -. "EMF metric lines,<br/>X-Ray traces" .-> OBS[CloudWatch dashboard<br/>+ AWS X-Ray]
+  API -- "CalculateRouteMatrix<br/>(cached 15 min)" --> LOC[Amazon Location<br/>Routes + Maps]
+  UI -- "map tiles<br/>(restricted API key)" --> LOC
 ```
 
 Everything except the Amplify app is one SAM template ([`template.yaml`](template.yaml)), deployed twice: `blanket-run-dev` and `blanket-run` (prod).
@@ -60,6 +63,7 @@ Everything except the Amplify app is one SAM template ([`template.yaml`](templat
 | Amazon API Gateway | HTTP API with Cognito JWT authorizer and CORS locked to the site; WebSocket API for push |
 | Amazon EventBridge Scheduler | One-time schedule per claim to expire unstarted leases |
 | Amazon Cognito | Users, coordinator/volunteer groups, tokens |
+| Amazon Location Service | Dark street map tiles (browser key: tiles only, our site only, expires Jan 15) and a road distance/ETA matrix for recommendations |
 | Amazon CloudWatch + AWS X-Ray | Dashboard in the template from EMF metrics (claims/min, 200 vs 409, conflict retries, cold starts, p95 latency, concurrency vs limit); traces of every function and AWS call |
 | AWS Amplify Hosting | Builds `frontend/` from this repo on every push |
 | AWS SAM / CloudFormation | All backend infrastructure as code |
@@ -95,7 +99,9 @@ No run ever oversold: hub stock never went below 0 and shelter reservations alwa
 
 **Where a claim's time goes** (AWS X-Ray, warm `POST /claims` on dev): 100 ms in Lambda, of which DynamoDB `TransactWriteItems` **15 ms** and EventBridge Scheduler `CreateSchedule` **69 ms**. The lease timer, not the transaction, is most of the cost. Tracing added about 60 ms to cold-start init (median 208 → 266 ms, small sample) and nothing measurable warm.
 
-**Tests**: 60 backend unit tests (moto) with a bookkeeping check after every test (stock conserved, reservations match claims, `open_need = max(0, needed − reserved)`); a 22-check browser e2e (Playwright) that passes against both localhost/dev and the live Amplify URL; `scripts/smoke.py` covers every route on a deployed stack.
+**Road distance vs straight line** (Amazon Location `CalculateRouteMatrix`, car, departing now, measured on dev around 7 PM IST on Dec 18; ETAs vary with traffic): H-3 → S-1 is 2.8 km / 15 min by road, H-1 → S-1 5.0 km / 22 min, S-2 → S-1 12.8 km / 46 min. One matrix call (15 trips) is cached for 15 minutes, so polls and pushes never call Location.
+
+**Tests**: 65 backend unit tests (moto) with a bookkeeping check after every test (stock conserved, reservations match claims, `open_need = max(0, needed − reserved)`); a 22-check browser e2e (Playwright) that passes against both localhost/dev and the live Amplify URL with the real map; a map check (`e2e/map.mjs`: map loads through the key, markers, claim line, road ETA, 390 px); `scripts/smoke.py` covers every route on a deployed stack.
 
 ## Run it
 
@@ -141,7 +147,9 @@ Accounts are created by coordinators; there is no self sign-up.
 ```
 template.yaml            all backend infrastructure (SAM)
 backend/src/             Lambda code: app.py (router), relief.py (transactions), expiry.py (Scheduler),
-                         expire_handler.py, broadcast.py + ws_handler.py (live push), db.py, web.py
+                         expire_handler.py, broadcast.py + ws_handler.py (live push), routes.py (Location),
+                         metrics.py (EMF) + tracing.py (X-Ray), db.py, web.py
+backend/layers/xray/     X-Ray SDK layer (Makefile build)
 backend/tests/           moto unit tests
 frontend/                React + Vite app; e2e/ has the Playwright checks
 scripts/                 race.py, smoke.py, seed_users.py, frontend_env.py, amplify_setup.sh, teardown.sh

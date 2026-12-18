@@ -14,6 +14,7 @@ FRESH BUILD. Started after the 8 AM IST Dec 17 kickoff. Do NOT copy or read file
   2. Amazon Location Service upgrade: MapLibre + Location map style (API key restricted to the Amplify URL and localhost) and route calculator for road distance/ETA in recommendations, Haversine fallback. Check pricing/free tier and tell the user the expected cost BEFORE building.
   3. Bedrock dispatch copilot ONLY if 1–2 are done by Dec 19 12:00 IST: concrete, data-grounded suggestions that the coordinator applies through the existing transactional routes.
   - SKIP SNS.
+- Amazon Location SHIPPED Dec 18 (~20:00 IST): MapLibre + dark Monochrome style (key: GetTile only, referers, expires 2027-01-15), CalculateRouteMatrix cached 15 min with straight-line fallback; road km + ETA in claim form, 409 chips, reroute. Schematic kept as fallback. Proof: `E2E_SCRIPT=map.mjs npm run e2e`.
 - Phase 5a SHIPPED Dec 18: X-Ray (all functions, SDK layer patches botocore) + CloudWatch dashboard `blanket-run-<stage>` from EMF (namespace BlanketRun/<stage>); deployed dev + prod. Video shots: dashboard + one POST /claims trace.
 - WebSocket push (Tier 2) SHIPPED Dec 18 after Phase 4: DynamoDB Streams → BroadcastFunction → API Gateway WebSocket (doorbell only, no data); 30 s safety poll while live, 4 s polling fallback. Proof: `E2E_SCRIPT=live.mjs npm run e2e`.
 

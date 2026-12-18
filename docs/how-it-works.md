@@ -319,6 +319,8 @@ There's also a **lazy fallback**: `GET /board`, and a claim that would otherwise
 
 ## 18. Schematic SVG map and browser testing
 
+> **Update (Dec 18 evening):** the real map shipped. See section 25. The schematic below is now the fallback when there is no map key or the map can't load, and its marker drawing is shared with the real map.
+
 **What it does.** The "supply lines" map is plain SVG: hubs and shelters placed from their real latitude/longitude (longitude scaled by cos(latitude) so distances look right), the Musi river and Hussain Sagar for orientation, shelter colours by urgency, dashed amber lines for leased claims, and animated cyan lines for runs on the road. On phones, labels shrink to ids so they stay readable. A Playwright script (`npm run e2e`) logs in as different demo users and checks every flow, including the 409 race between two volunteers, the 403, the reroute and the Lab, with no horizontal overflow at 390 px, and saves screenshots.
 
 **Why SVG instead of a real map?** Amazon Location Service was cut on Dec 18 to save time; a schematic is clear, fast and free.
@@ -467,3 +469,36 @@ Measured on the live site: a change in one window shows up in the other in **0.2
 1. *What does X-Ray add over logs?* A per-request timeline across services: which downstream call took how long, and where errors happened, joined by a trace id.
 2. *How do you trace AWS SDK calls in Python Lambda?* Turn on active tracing, then patch botocore with the X-Ray SDK (or use OpenTelemetry instrumentation). Every client call becomes a subsegment.
 3. *Did tracing change performance?* Measured +~60 ms on cold-start init from importing the SDK, and no visible change warm. Sampling keeps the cost and overhead bounded.
+
+---
+
+# Amazon Location Service (Dec 18 evening)
+
+## 25. Real street map and road ETAs
+
+**What it does.**
+1. **Map.** MapLibre GL (an open-source WebGL map renderer) loads Amazon Location's `Monochrome` style in `Dark` colours, centred on our hubs and shelters. Hubs, shelters and claim lines are the **same SVG overlay** as the schematic. The only difference is where a point goes: the schematic uses its own projection, the real map asks the camera (`map.project([lng, lat])`), and the overlay redraws as you pan or zoom. Markers that would overlap (H-2 and S-2 are 750 m apart) are nudged apart with a leader line to their true spot. On phones, markers shrink to 70%.
+2. **Key.** The browser needs an API key to fetch tiles. Ours (in `template.yaml`) can only call `geo-maps:GetTile`, only from our site's pages (the Referer check), and expires on Jan 15. Style, fonts and sprites are free and need no permission.
+3. **Routes.** The API Lambda calls `CalculateRouteMatrix` once: origins = 3 hubs + 3 shelters, destinations = 3 shelters, giving 15 real trips with road km and drive minutes (car, departing now, so traffic counts). The result is cached for 15 minutes in the Lambda's memory. It drives:
+   - the 409 "try another hub" chips (`2.8 km · 15 min`)
+   - shelter alternatives
+   - reroute targets
+   - and, because `GET /board` returns the matrix, the claim form's suggestion and the route line under it ("5 km · 22 min by road")
+4. **Fallbacks.** If routing fails (timeout, throttle, permission), trips use straight-line distance and are labelled "straight", and the failure is cached for a minute so we don't hammer Location. If the map can't load (no key, blocked key, no WebGL) within 12 s, the app shows the schematic.
+
+**Why a route *matrix*, cached.** One call answers every question the app asks (any hub or shelter to any shelter), and hubs don't move. Calling per request would add ~100–300 ms to every 409 and cost money on every 4 s poll. With the cache, a busy day is a few hundred routes, inside the free allowance.
+
+**Why routing on the server, not in the browser.** The routing call stays behind IAM (no public key can run up route charges), and the 409 response can rank alternatives by road distance before it reaches the user.
+
+**Rejected: Google Maps / Mapbox.** Another vendor, account and key, and not AWS. **Rejected: road polylines for each claim line.** One `CalculateRoutes` per claim for a prettier line; straight claim lines with real km/min in the text give the same decision information. **Rejected: an unrestricted key.** Anyone could copy it from the page and use it elsewhere.
+
+**Trade-offs.**
+- A Referer can be faked from a script, so the key restriction stops casual reuse in other websites, not a determined abuser. Hence tiles only, an expiry date, and the budget alert.
+- MapLibre is ~270 kB gzipped. It is loaded lazily, only after login and only when a key is configured.
+- Cached ETAs can be up to 15 minutes old.
+- Headless test browsers need a software WebGL flag (`--enable-unsafe-swiftshader`).
+
+**Interview questions.**
+1. *How do you put an API key in a public web page safely?* You can't keep it secret, so you limit what it can do: least-privilege actions (tiles only), allowed referers, an expiry, and billing alerts. Anything expensive or sensitive goes through your backend with IAM.
+2. *Why a distance matrix instead of one route per request?* One call covers all N×M pairs, the locations are static, and caching it makes every later answer free and instant. Per-request routing adds latency and cost to the hot path.
+3. *What happens when the routing service is down?* The answer degrades instead of failing: straight-line distance, clearly labelled, and a short negative cache so the outage doesn't add a timeout to every request.

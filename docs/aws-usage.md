@@ -44,6 +44,22 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **Demo shot:** Amplify console → app connected to `kshitij-RGB/blanket-run`, latest build green, then the live URL.
 - **Status:** verified: app `blanket-run` (diiviy83kuvb7) builds `main` from GitHub via the Amplify GitHub App, monorepo root `frontend`, prod env vars set by `scripts/amplify_setup.sh`. Live at https://main.diiviy83kuvb7.amplifyapp.com; browser e2e passes against it.
 
+## Amazon Location Service (Maps + Routes)
+- **Why:**
+  - **Maps:** the supply-lines map is a real dark Hyderabad street map: MapLibre GL rendering Location's `Monochrome` style with `color-scheme=Dark`. Hubs, shelters, urgency colours, the green "covered" state and claim lines are drawn on top.
+  - **The browser API key** (`blanket-run-<stage>-map`, defined in `template.yaml`) can only call `geo-maps:GetTile`, only from the Amplify URL and localhost (referer check), and it expires on 2027-01-15. Style, fonts and sprites are free and need no key permission.
+  - **Routes:** `ApiFunction` calls `CalculateRouteMatrix` (car, departing now) for hubs and shelters → shelters. That is 15 trips in one call, cached for 15 minutes per Lambda instance. It gives road distance + ETA for the claim form's suggested run, the 409 "try another hub" chips and reroute targets, and `GET /board` returns the matrix so the browser uses the same numbers. If the call fails, everything falls back to straight-line (Haversine) distance and says "straight".
+- **What breaks without it:** volunteers pick hubs by straight-line distance on a schematic. In a city, the "nearest" hub by straight line can be the slower drive, and a reroute decision has no time attached.
+- **Demo shot:**
+  1. The app's map itself (dark street map with the © AWS, HERE attribution), then a 409 chip reading `H-3 · 25 on shelf · 2.8 km · 15 min`.
+  2. Then the Amazon Location console → API keys → `blanket-run-prod-map`: restrictions show `geo-maps:GetTile` only, the referers and the expiry date.
+- **Status:** verified on dev and prod (Dec 18).
+  - `e2e/map.mjs` passes against localhost (dev) and the live Amplify URL: real map loaded with no fallback, tiles served through the key with 0 failures, 6 markers, a claim line, and the claim form showing "2.8 km · 15 min by road". The 390 px layout fits.
+  - With the key, a tile request from another referer gets 403.
+  - `GET /board` on prod returns 15 road routes.
+  - Unit tests (with a fake routes client) cover the road values in 409s and reroutes, caching, and the straight-line fallback when routing fails.
+  - The full 22-check e2e passes on the live site with the real map.
+
 ## Amazon CloudWatch (dashboard + Embedded Metric Format) and AWS X-Ray
 - **Why:** shows that the claim logic holds up under real use, and where the time goes.
   - Every `POST /claims` prints one **Embedded Metric Format** log line: `Outcome` 200 / 409 / error, plus latency in ms. CloudWatch turns that line into custom metrics; there is no metrics API call on the request path.
