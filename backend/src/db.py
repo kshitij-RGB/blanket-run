@@ -96,13 +96,14 @@ def query_shelter_claims(shelter_id, status):
 
 def replace_all(table, key_name, items):
     """Delete every item in `table`, then write `items`. Demo reset only."""
-    existing = [{key_name: ser(i[key_name])} for i in scan(table)]
-    requests = [{"DeleteRequest": {"Key": k}} for k in existing]
-    requests += [{"PutRequest": {"Item": item(i)}} for i in items]
-    for start in range(0, len(requests), 25):
-        batch = {table: requests[start : start + 25]}
-        while batch:
-            batch = client().batch_write_item(RequestItems=batch).get("UnprocessedItems") or None
+    deletes = [{"DeleteRequest": {"Key": {key_name: ser(i[key_name])}}} for i in scan(table)]
+    puts = [{"PutRequest": {"Item": item(i)}} for i in items]
+    # Separate phases: a batch may not touch the same key twice.
+    for requests in (deletes, puts):
+        for start in range(0, len(requests), 25):
+            batch = {table: requests[start : start + 25]}
+            while batch:
+                batch = client().batch_write_item(RequestItems=batch).get("UnprocessedItems") or None
 
 
 class TxCancelled(Exception):

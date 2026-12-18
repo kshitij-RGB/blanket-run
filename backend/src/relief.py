@@ -182,7 +182,13 @@ def create_claim(caller, body):
         },
     ]
     try:
-        retries = db.transact(lambda: (items, ()), op="claim")
+        try:
+            retries = db.transact(lambda: (items, ()), op="claim")
+        except db.TxCancelled as exc:
+            # Stock may be held by leases that ran out before Scheduler fired: release, try once more.
+            if exc.failed(2) or not expire_overdue():
+                raise
+            retries = db.transact(lambda: (items, ()), op="claim")
     except db.TxCancelled as exc:
         if exc.failed(2):
             return _replay(_claim(claim_id), caller)
@@ -377,13 +383,16 @@ def seed(caller):
 
 # ---------- board ----------
 
+def expire_overdue(claims=None):
+    """Lazy fallback for EventBridge Scheduler: expire every CLAIMED lease that has run out."""
+    now = clock.now()
+    claims = db.scan(db.CLAIMS) if claims is None else claims
+    return sum(expire_claim(c["claim_id"]) for c in claims if c["status"] == "CLAIMED" and c["expires_at"] <= now)
+
+
 def board(caller=None):
     claims = db.scan(db.CLAIMS)
-    now = clock.now()
-    overdue = [c for c in claims if c["status"] == "CLAIMED" and c["expires_at"] <= now]
-    if overdue:
-        for c in overdue:
-            expire_claim(c["claim_id"])
+    if expire_overdue(claims):
         claims = db.scan(db.CLAIMS)
     claims.sort(key=lambda c: c["created_at"], reverse=True)
     return 200, {
