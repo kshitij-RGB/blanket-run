@@ -90,3 +90,7 @@ Dark "night shift relief ops" look. Header: server clock, leased, on the road, l
 
 ## Schedule
 - Dec 17: Phases 0–2. Dec 18: Phases 3–4 + polish. Dec 19: Phase 5, README, record video. Dec 20: submit in the afternoon (form closes at midnight IST, strict).
+
+## End-of-project checklist
+- [ ] After the video is recorded: reset the prod demo board (Coordinator tools → Reset demo board).
+- [ ] After the video is recorded: rotate the prod demo passwords (re-run `scripts/seed_users.py prod` with new passwords, or `aws cognito-idp admin-set-user-password --permanent` per user). The old ones were shared and also printed in local session logs. Never commit the new ones.
