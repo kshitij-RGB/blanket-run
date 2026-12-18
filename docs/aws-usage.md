@@ -30,7 +30,7 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **Why:** user pool with `coordinators` and `volunteers` groups; the HTTP API JWT authorizer rejects unauthenticated calls and the Lambda enforces coordinator-only routes from the `cognito:groups` claim. `volunteer_name` comes from the token, never the request body.
 - **What breaks without it:** anyone could reset the board, restock hubs or claim under someone else's name.
 - **Demo shot:** login screen → volunteer account cannot see coordinator controls; Cognito console → Users and groups.
-- **Status:** backend verified on `blanket-run-dev` (groups enforced, 403s, name from token; demo users via scripts/seed_users.py). Login UI: Phase 2.
+- **Status:** verified on `blanket-run-dev`: in-app SRP login (Amplify Auth), wrong password rejected, volunteer's coordinator actions get HTTP 403 shown in the UI, groups enforced server-side, name from token (browser e2e + smoke.py). Demo users via scripts/seed_users.py.
 
 ## AWS Amplify Hosting
 - **Why:** builds and hosts the React frontend straight from the public GitHub repo, with `VITE_API_URL` and Cognito ids as environment variables.

@@ -3,7 +3,7 @@
 Plain-language notes for learning and interviews. Updated after every phase.
 For each part: what it does, why we chose it, what we rejected, trade-offs, and three likely interview questions.
 
-**Phase 1 (backend) covered here.** Frontend, Cognito login UI and Amplify follow in later phases.
+**Covered so far:** Phase 1 (backend, sections 1–11) and Phase 2 (frontend + login, sections 12–18). Amplify Hosting comes in Phase 4.
 
 ---
 
@@ -224,3 +224,110 @@ There's also a **lazy fallback**: `GET /board`, and a claim that would otherwise
 1. *How do you test concurrency?* Logic with deterministic unit tests (including injected conflicts and races between read and write), and real behaviour with barrier-synchronised parallel requests against the deployed system.
 2. *What is an invariant check?* A rule that must always hold (stock conserved, open_need = max(0, needed − reserved)), checked after every test, not just the ones you thought of.
 3. *What did testing on real AWS find that local tests didn't?* The account's Lambda concurrency limit of 10 (503s at 20 parallel), and that DynamoDB may report only one failing condition.
+
+---
+
+# Phase 2: frontend
+
+## 12. React + Vite, one board state, no optimistic UI
+
+**What it does.** A single-page React app built with Vite. The whole screen is drawn from one object: the latest `GET /board` response (hubs, shelters, claims, server time). After every action (claim, start, cancel, restock...) the app asks the server for the board again instead of guessing the result.
+
+**Why.** The server, more precisely DynamoDB, is the only judge of who got the blankets. If the UI showed "claimed!" before the server answered (optimistic UI), it would sometimes have to take it back, which is the exact confusion this app exists to remove. One state object means one source of truth and no syncing between stores.
+
+**Rejected: Redux or another state library.** One object plus `useState` is enough; a store adds boilerplate for no benefit here. **Rejected: optimistic updates.** Faster-feeling, but wrong under contention, which is our main use case.
+
+**Trade-offs.** Each action waits for one round trip (about 300 ms) before the screen changes. We accept that: correctness beats a snappy lie.
+
+**Interview questions.**
+1. *What is optimistic UI and why didn't you use it?* Showing the expected result before the server confirms. Under contention the guess is often wrong, so we show only confirmed state.
+2. *Why no Redux?* Only one piece of shared state (the board), refreshed as a whole. Local `useState` covers form inputs.
+3. *Why Vite?* Instant dev server and a fast, small production build with no config.
+
+## 13. Polling and a drift-free lease countdown
+
+**What it does.** The board is fetched every 4 s (paused when the tab is hidden, refreshed immediately when it comes back). A "Live / Stale / Offline" light in the header shows how fresh the data is. The 90 s countdown is computed from the **server's** clock: each response carries `server_epoch`, and we estimate `offset = server_time − local_time_at_the_middle_of_the_request`. We keep the estimate from the fastest of the last 10 requests (the least distorted by network delay) and count down with `expires_at − (local_now + offset)`, capped at 90.
+
+**Why.** Laptop and phone clocks are often off by seconds. Counting down against the local clock would show "30 s left" when the server already considers the lease expired.
+
+**Rejected: WebSockets for now.** Push is nicer, but polling every 4 s is simple, robust and good enough for a 90 s lease. WebSocket push is a Tier 2 stretch. **Rejected: counting down from "90" when the claim response arrives.** It drifts with network delay and resets on reload.
+
+**Trade-offs.** Up to 4 s of staleness, and a small, steady request load (one cheap request per open tab every 4 s).
+
+**Interview questions.**
+1. *How do you sync a countdown with the server?* Measure the clock offset from a server timestamp, take the sample with the smallest round trip (like NTP), and render from server time.
+2. *Polling vs. WebSockets?* Polling is simpler and works everywhere; push gives instant updates and less waste at scale. Choose by how fresh the data must be and how many clients there are.
+3. *What does "Stale" mean in the header?* The last successful poll is more than 10 s old, so the user knows the numbers may be out of date.
+
+## 14. Cognito login in the browser (Amplify Auth)
+
+**What it does.** The login screen uses AWS Amplify's auth library with **SRP** (Secure Remote Password): the password itself is never sent, only a cryptographic proof. Cognito returns tokens, Amplify stores and refreshes them, and every API call sends the ID token in the `Authorization` header. If the API ever answers 401, the app signs out.
+
+**Why.** It's the standard AWS client for Cognito: no hand-written token storage or refresh logic.
+
+**Rejected: Cognito Hosted UI (redirect login page).** It works, but sends users away from the app and takes OAuth redirect setup; an in-app form looks better in a demo. **Rejected: calling Cognito's API by hand with the plain password flow.** Less code, but the password travels (over TLS) and we'd own refresh logic.
+
+**Trade-offs.** Amplify adds about 100 KB (gzipped) to the bundle. Tokens live in browser storage, so XSS protection matters (React escapes output by default; we never inject raw HTML).
+
+**Interview questions.**
+1. *What is SRP?* A protocol where client and server prove they both know the password without sending it.
+2. *Which token do you send to the API and why?* The ID token, because it carries `name` and `cognito:groups`, which the API uses for the volunteer name and role checks.
+3. *What happens when the token expires?* Amplify silently refreshes it with the refresh token; if that fails, the API returns 401 and the app returns to the login screen.
+
+## 15. Roles you can see: UI hints, server decides
+
+**What it does.** Coordinators see restock, edit need, reroute and reset. Volunteers see the claim form, and a **locked "Coordinator tools" card whose buttons still work**: pressing one sends the real request, the API answers **HTTP 403 FORBIDDEN**, and the card shows that response. The Concurrency Lab is coordinator-only because it resets the board.
+
+**Why.** Hiding buttons is not security; anyone can call the API with curl. Showing the 403 proves on camera that the rule lives on the server.
+
+**Rejected: hiding coordinator actions only.** Looks secure, proves nothing.
+
+**Trade-offs.** Volunteers see buttons they can't use; the "locked" label and explanation keep that from being confusing.
+
+**Interview questions.**
+1. *Why isn't hiding the button enough?* The API is public; the check must run on the server against the verified token.
+2. *Where exactly is the role checked?* In Lambda, from the `cognito:groups` claim that API Gateway's JWT authorizer already verified.
+3. *401 vs. 403?* 401 = we don't know who you are (no or invalid token). 403 = we know who you are, and you're not allowed.
+
+## 16. Claim form that explains itself
+
+**What it does.** The hub dropdown shows live stock ("H-3 · 25 on shelf"), the shelter dropdown shows urgency and need, sorted critical-first. The quantity defaults to `min(stock, open need)`. When the button is disabled, a line next to it says exactly why ("Only 20 on H-1's shelf", "S-1 needs nothing more right now"). If the server still refuses (someone else was faster), the 409 reason and clickable alternatives appear: other hubs with stock (nearest first) or other shelters in need (most urgent first). One tap switches the form to that alternative.
+
+**Why.** At night, under stress, a disabled button with no reason, or a bare "error", wastes the volunteer's time. The 409 is a normal, expected outcome, so it gets a helpful answer.
+
+**Rejected: client-side checks only.** The browser's numbers can be up to 4 s old; the server check is the real one, so the UI just helps users avoid obvious failures.
+
+**Interview questions.**
+1. *Why validate on both client and server?* Client: fast feedback. Server: the only check that's actually safe.
+2. *How are alternatives ranked?* Hubs: enough stock first, then nearest (Haversine distance to the shelter). Shelters: urgency, then biggest need, then distance.
+3. *What is the default quantity and why?* `min(hub stock, shelter open need)`, the most this run can usefully carry.
+
+## 17. Concurrency Lab (proof inside the app)
+
+**What it does.** A drawer that resets the board, then fires 5 `POST /claims` **from your browser at the same moment** (`Promise.all`, a fresh `crypto.randomUUID()` request id each, latency timed with `performance.now()`), each for 10 blankets from a hub holding 20. It shows each request's HTTP status, reason and latency, the stock chain **20 → 10 → 0**, the final board read back from the server, and PASS/FAIL (expects 2 × 200 and 3 × 409).
+
+**Why.** Judges only see the video; this makes the core guarantee visible in 5 seconds without a terminal.
+
+**Rejected: only showing `scripts/race.py`.** It's stronger proof (true parallel threads, 20-way runs) but less visual; the video can show both.
+
+**Trade-offs.** Browsers limit parallel connections per host (about 6 over HTTP/1.1; HTTP/2 multiplexes), so 5 is a safe number. It resets the board, so it's coordinator-only.
+
+**Interview questions.**
+1. *Are the 5 requests really simultaneous?* They start in the same tick and travel independently; the server sees them overlap, which is why only 2 win. `race.py` adds barrier-synchronised threads for stronger proof.
+2. *Why a new UUID per request?* Each tap is a separate claim attempt; reusing an id would turn them into retries of one claim (idempotency would return the same result).
+3. *How does it judge PASS?* Exactly floor(20/10) = 2 winners, the rest 409, and the server's final stock and reservation match.
+
+## 18. Schematic SVG map and browser testing
+
+**What it does.** The "supply lines" map is plain SVG: hubs and shelters placed from their real latitude/longitude (longitude scaled by cos(latitude) so distances look right), the Musi river and Hussain Sagar for orientation, shelter colours by urgency, dashed amber lines for leased claims, and animated cyan lines for runs on the road. On phones, labels shrink to ids so they stay readable. A Playwright script (`npm run e2e`) logs in as different demo users and checks every flow, including the 409 race between two volunteers, the 403, the reroute and the Lab, with no horizontal overflow at 390 px, and saves screenshots.
+
+**Why SVG instead of a real map?** Amazon Location Service was cut on Dec 18 to save time; a schematic is clear, fast and free.
+
+**Rejected: a map library with tiles.** It needs an API key, network tiles and styling time, for little benefit with 6 points.
+
+**Trade-offs.** No streets or road distances; recommendations use straight-line (Haversine) distance.
+
+**Interview questions.**
+1. *How do you project lat/lng onto a flat SVG?* Linear mapping inside a bounding box, with longitude multiplied by cos(mid-latitude) so east–west distances aren't stretched (an equirectangular projection, fine at city scale).
+2. *How do you test UI flows that need two users at once?* Two browser contexts with separate logins; one empties the hub while the other's form still shows old stock, then we assert the 409 and its alternatives.
+3. *How did you run headless Chrome without admin rights?* Downloaded the missing system libraries' .deb files with `apt-get download`, unpacked them locally, and pointed `LD_LIBRARY_PATH` at them.
