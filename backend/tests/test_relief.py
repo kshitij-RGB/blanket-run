@@ -107,6 +107,27 @@ def test_five_claims_two_win_three_get_hub_exhausted(api):
     assert (s2["reserved_qty"], s2["open_need"]) == (20, 5)
 
 
+def test_rejected_claim_reports_conflict_retries(api, monkeypatch):
+    """A claim that loses after a TransactionConflict retry says so in its 409."""
+    api.claim(quantity=10)
+    api.claim(quantity=10)
+    real = db.client().transact_write_items
+    calls = {"n": 0}
+
+    def conflict_then_real(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ClientError({"Error": {"Code": "TransactionCanceledException", "Message": "conflict"},
+                               "CancellationReasons": [{"Code": "TransactionConflict"}, {"Code": "None"}, {"Code": "None"}]},
+                              "TransactWriteItems")
+        return real(**kwargs)
+
+    monkeypatch.setattr(db.client(), "transact_write_items", conflict_then_real)
+    status, data = api.claim(quantity=10)
+    assert (status, data["error"], data["retries"]) == (409, "HUB_STOCK_EXHAUSTED", 1)
+    assert data["cold_start"] in (True, False)
+
+
 def test_hub_reason_preferred_when_dynamodb_reports_only_shelter(api, monkeypatch):
     """Real DynamoDB may flag just one of two failing conditions; the hub reason must still win."""
     api.claim(quantity=10)

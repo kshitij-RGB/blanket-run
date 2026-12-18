@@ -17,18 +17,28 @@ ROUTES = {
 }
 
 
+_cold = True  # True only for the first request served by this Lambda execution environment
+
+
 def handler(event, context):
+    global _cold
+    cold, _cold = _cold, False
     route = event.get("routeKey")
     try:
         if route not in ROUTES:
             raise ApiError(404, "NOT_FOUND", f"No route {route}")
         who = caller(event)
         status, body = ROUTES[route](who, event.get("pathParameters") or {}, json_body(event))
+        if route == "POST /claims":
+            body["cold_start"] = cold
         return respond(status, body)
     except ApiError as exc:
         if exc.status >= 500 or exc.status == 409:
             print(json.dumps({"msg": "api error", "route": route, "status": exc.status, "code": exc.code}))
-        return respond(exc.status, exc.body())
+        body = exc.body()
+        if route == "POST /claims":
+            body["cold_start"] = cold
+        return respond(exc.status, body)
     except Exception:
         print(json.dumps({"msg": "unhandled", "route": route, "trace": traceback.format_exc()}))
         return respond(500, {"error": "INTERNAL", "message": "Internal error"})

@@ -109,9 +109,10 @@ def replace_all(table, key_name, items):
 class TxCancelled(Exception):
     """A transaction was cancelled for a non-retryable reason. `codes[i]` is item i's reason."""
 
-    def __init__(self, codes):
+    def __init__(self, codes, retries=0):
         super().__init__(f"transaction cancelled: {codes}")
         self.codes = codes
+        self.retries = retries  # TransactionConflict/guard retries taken before the final cancellation
 
     def failed(self, index):
         return self.codes[index] == "ConditionalCheckFailed"
@@ -147,7 +148,7 @@ def transact(build, op):
                 c == "ConditionalCheckFailed" and i not in retryable for i, c in enumerate(codes)
             )
             if other_ccf or not (conflict or guard_lost):
-                raise TxCancelled(codes) from exc
+                raise TxCancelled(codes, attempt) from exc
             conflicts += conflict
             time.sleep(random.uniform(0, min(0.4, 0.025 * 2**attempt)))
     emit_metric(op, conflicts, MAX_ATTEMPTS)

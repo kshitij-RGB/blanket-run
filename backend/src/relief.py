@@ -184,24 +184,29 @@ def create_claim(caller, body):
     try:
         try:
             retries = db.transact(lambda: (items, ()), op="claim")
-        except db.TxCancelled as exc:
+        except db.TxCancelled as first:
             # Stock may be held by leases that ran out before Scheduler fired: release, try once more.
-            if exc.failed(2) or not expire_overdue():
+            if first.failed(2) or not expire_overdue():
                 raise
-            retries = db.transact(lambda: (items, ()), op="claim")
+            try:
+                retries = first.retries + db.transact(lambda: (items, ()), op="claim")
+            except db.TxCancelled as second:
+                second.retries += first.retries
+                raise
     except db.TxCancelled as exc:
+        retries = exc.retries
         if exc.failed(2):
             return _replay(_claim(claim_id), caller)
         # When both conditions fail DynamoDB may report only one; prefer the hub if it is really short.
         if exc.failed(0) or _hub(hub_id)["available_qty"] < qty:
             raise ApiError(
                 409, "HUB_STOCK_EXHAUSTED", f"{hub_id} does not have {qty} blankets left",
-                alternate_hubs=alternate_hubs(shelter, hub_id, qty),
+                alternate_hubs=alternate_hubs(shelter, hub_id, qty), retries=retries,
             ) from None
         if exc.failed(1):
             raise ApiError(
                 409, "SHELTER_NEED_FILLED", f"{shelter_id} no longer needs {qty} blankets",
-                alternate_shelters=alternate_shelters(hub, shelter_id),
+                alternate_shelters=alternate_shelters(hub, shelter_id), retries=retries,
             ) from None
         raise
     except db.ConflictExhausted:
