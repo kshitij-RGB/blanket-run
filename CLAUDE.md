@@ -10,7 +10,7 @@ FRESH BUILD. Started after the 8 AM IST Dec 17 kickoff. Do NOT copy or read file
 
 ## Scope (cut on Dec 18, a day behind)
 - SKIP Tier 3 entirely and Amazon Location Service. Map stays a stylised SVG; recommendations use Haversine distance.
-- WebSocket push (Tier 2) only if time allows after Phase 4; polling is the shipped real-time path.
+- WebSocket push (Tier 2) SHIPPED Dec 18 after Phase 4: DynamoDB Streams → BroadcastFunction → API Gateway WebSocket (doorbell only, no data); 30 s safety poll while live, 4 s polling fallback. Proof: `E2E_SCRIPT=live.mjs npm run e2e`.
 
 ## The problem
 During cold waves, relief hubs hold scarce blankets and night shelters need them. Volunteers coordinating over WhatsApp double-claim the same stock: two volunteers drive to a hub for the same 10 blankets, one arrives to an empty shelf, and a CRITICAL shelter stays cold. Blanket Run is a real-time board where a claim either atomically reserves stock and shelter need, or is rejected instantly with alternatives. Nobody can double-claim.

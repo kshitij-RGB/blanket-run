@@ -9,7 +9,7 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **Status:** verified on `blanket-run-dev` (race.py: 2 × 200 / 3 × 409, 20 → 0; 10 × 2 blankets absorbed real TransactionConflicts).
 
 ## AWS Lambda
-- **Why:** `ApiFunction` (Python 3.14 router for all REST routes) and `ExpireClaimFunction` (invoked by EventBridge Scheduler to release an expired lease).
+- **Why:** `ApiFunction` (Python 3.14 router for all REST routes), `ExpireClaimFunction` (invoked by EventBridge Scheduler to release an expired lease), `BroadcastFunction` (DynamoDB Streams → WebSocket push) and `WebSocketFunction` (tracks open sockets).
 - **What breaks without it:** no server-side place to run conditional transactions; clients cannot be trusted to enforce stock rules.
 - **Demo shot:** Lambda console → `ExpireClaimFunction` → Monitor → CloudWatch log line `claim expired` ~90 s after an unstarted claim.
 - **Status:** verified on `blanket-run-dev` (smoke.py; expire-claim invoked by Scheduler). Account concurrency limit is 10, so 20 parallel requests get 503s; request a Service Quotas increase before any larger demo.
@@ -25,6 +25,12 @@ Every service here must earn its place and be visible in the demo video. **Statu
 - **What breaks without it:** abandoned claims lock blankets forever (or until someone happens to load the board).
 - **Demo shot:** EventBridge Scheduler console → schedule group `blanket-run-<stage>` showing a `claim-<uuid>` schedule right after a claim, gone after it fires; Hubs stock restored.
 - **Status:** verified on `blanket-run-dev` (smoke.py: schedule created per claim, deleted on start/cancel, abandoned lease EXPIRED ~20 s after lease end with no board polling, schedule self-deleted).
+
+## DynamoDB Streams + API Gateway WebSocket API (live push)
+- **Why:** every write to Hubs, Shelters or Claims lands on a DynamoDB Stream (keys only). `BroadcastFunction` reads it and posts a tiny `board_changed` notice to every open socket through the API Gateway WebSocket API (`@connections`). Browsers then re-fetch `GET /board` with their Cognito token, so the socket carries no data. Open sockets live in a connections table with TTL; dead ones are removed on `GoneException`.
+- **What breaks without it:** each window only learns about other people's claims on its next poll (4 s). Two volunteers can look at a stale shelf for seconds, and the claim form's suggestion can be out of date.
+- **Demo shot:** two browser windows side by side (volunteer + coordinator), header says **LIVE PUSH**. Claim in one, the other updates in under a second. Then Lambda console → `blanket-run-prod-broadcast` → Monitor logs: `{"msg": "broadcast", "sent": 2, ...}`. Optional: API Gateway console → `blanket-run-prod-live` (WebSocket) routes `$connect` / `$disconnect` / `$default`.
+- **Status:** verified on dev and prod via `frontend/e2e/live.mjs` against https://main.diiviy83kuvb7.amplifyapp.com: changes reached the other window in 232–804 ms over 6 rounds. A window with the WebSocket blocked showed "Polling 4 s" and still caught up.
 
 ## Amazon Cognito
 - **Why:** user pool with `coordinators` and `volunteers` groups; the HTTP API JWT authorizer rejects unauthenticated calls and the Lambda enforces coordinator-only routes from the `cognito:groups` claim. `volunteer_name` comes from the token, never the request body.

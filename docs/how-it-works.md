@@ -3,7 +3,7 @@
 Plain-language notes for learning and interviews. Updated after every phase.
 For each part: what it does, why we chose it, what we rejected, trade-offs, and three likely interview questions.
 
-**Covered so far:** Phase 1 (backend, 1–11), Phase 2 (frontend + login, 12–18), Phase 4 (production + hosting, 19–21).
+**Covered so far:** Phase 1 (backend, 1–11), Phase 2 (frontend + login, 12–18), Phase 4 (production + hosting, 19–21), live push (22).
 
 ---
 
@@ -380,3 +380,31 @@ There's also a **lazy fallback**: `GET /board`, and a claim that would otherwise
 1. *How do you detect a cold start inside Lambda?* A module-level flag set at import time: the first invocation of a new execution environment sees it as true, then flips it.
 2. *Why separate stacks instead of separate tables in one stack?* Full isolation (users, schedules, API, IAM) with no risk of a test touching prod, from the same template.
 3. *Why report metrics per request rather than just averages?* To explain a specific outcome on screen ("this one was slow because of a cold start") and avoid claiming causes we didn't observe.
+
+---
+
+# Live push (Tier 2)
+
+## 22. WebSocket "doorbell": DynamoDB Streams → Lambda → API Gateway WebSocket
+
+**What it does.**
+1. Each browser opens a WebSocket to an API Gateway WebSocket API. On `$connect` a small Lambda saves the connection id in a `connections` table (with a 2-hour TTL); `$disconnect` deletes it.
+2. The Hubs, Shelters and Claims tables have **DynamoDB Streams** turned on (keys only). Any committed write, whether a claim, restock, Scheduler expiry or anything else, appears on a stream.
+3. `BroadcastFunction` is triggered by the streams. It sends `{"type": "board_changed"}` to every saved connection via the `@connections` API, and deletes connections that come back `Gone`.
+4. The browser, on a notice, waits 120 ms (one claim touches three tables, so three notices arrive together and become one fetch), then calls `GET /board` as usual.
+5. While the socket is up, polling slows to a 30 s safety net; if the socket drops, the app shows "Polling 4 s", polls every 4 s, and reconnects with exponential backoff (1 s, 2 s, 4 s... up to 30 s).
+
+Measured on the live site: a change in one window shows up in the other in **0.2–0.8 s**.
+
+**Why a doorbell, not the data itself?** The socket isn't authenticated (browsers can't send an `Authorization` header on a WebSocket handshake). Sending only "something changed" means a stranger who connects learns nothing; the real data still goes through the Cognito-protected HTTP API. It also keeps one source of truth: the same `GET /board` code path for polling and push.
+
+**Why Streams instead of broadcasting from the API Lambda?** Streams catch **every** change, including ones the API doesn't make (EventBridge Scheduler expiries via the expire Lambda). And the API stays fast: it doesn't wait on fan-out.
+
+**Rejected: AppSync subscriptions.** Powerful (GraphQL with built-in auth), but it's a second API style to learn and model. **Rejected: IoT Core MQTT.** Great for devices; heavy for a web page. **Rejected: just poll faster (1 s).** 4× the requests for every open tab and still up to a second stale.
+
+**Trade-offs.** Two more Lambdas and a WebSocket API to run; one extra round trip after each notice (notice → GET /board). Every change wakes every client, which is fine for one city's board but would need per-area channels at large scale. Streams deliver in order per item, at least once, so duplicate notices are possible and harmless.
+
+**Interview questions.**
+1. *How do you push updates to browsers on serverless AWS?* API Gateway WebSocket API holds the connections; a Lambda posts to them with the `@connections` management API; connection ids live in DynamoDB.
+2. *What happens if a push is lost or the socket drops?* The 30 s safety poll catches lost notices; on disconnect the app falls back to 4 s polling and reconnects with backoff. We tested a window with WebSockets blocked: it showed "Polling 4 s" and still updated.
+3. *Why not send the board in the push message?* Security (the socket is unauthenticated) and simplicity (one read path). The cost is one small extra request per change.
